@@ -1,6 +1,5 @@
 import sys
 import os
-import logging
 
 
 def init_db():
