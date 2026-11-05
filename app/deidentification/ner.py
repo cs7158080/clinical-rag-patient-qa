@@ -2,7 +2,7 @@
 ner.py — Hebrew NER singleton using ONNX runtime.
 
 Intentionally does NOT import torch.  The model (avichr/heBERT_NER) must be
-converted to ONNX format by setup.bat before this module can be used.
+converted to ONNX format (`python -m app.setup ner`) before this module can be used.
 
 Public API
 ----------
@@ -47,7 +47,7 @@ _DEFAULT_LABEL_MAP: "dict[int, str]" = {
 def load_ner_model(models_dir: str) -> None:
     """Load the heBERT_NER ONNX model.
 
-    Expects the directory structure produced by setup.bat::
+    Expects the directory structure produced by `python -m app.setup ner`::
 
         <models_dir>/
         └── heBERT_NER_onnx/
@@ -58,7 +58,7 @@ def load_ner_model(models_dir: str) -> None:
             └── ...
 
     Raises FileNotFoundError with an actionable message if the directory or
-    model file is missing (i.e. setup.bat has not been run yet).
+    model file is missing (i.e. the models folder was not copied / built yet).
 
     This function is safe to call multiple times — subsequent calls are no-ops.
     """
@@ -72,14 +72,16 @@ def load_ner_model(models_dir: str) -> None:
     if not os.path.isdir(onnx_path):
         raise FileNotFoundError(
             f"NER model directory not found: {onnx_path}\n"
-            "Please run setup.bat to convert the heBERT_NER model to ONNX format."
+            "Copy the 'models' folder from the release ZIP into the project folder.\n"
+            "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
         )
 
     model_file = os.path.join(onnx_path, "model.onnx")
     if not os.path.isfile(model_file):
         raise FileNotFoundError(
             f"ONNX model file not found: {model_file}\n"
-            "Please run setup.bat to convert the heBERT_NER model to ONNX format."
+            "Copy the 'models' folder from the release ZIP into the project folder.\n"
+            "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
         )
 
     # Load tokenizer (transformers — CPU only, no torch required for tokenisation)

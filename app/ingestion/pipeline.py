@@ -717,7 +717,7 @@ async def run_ingestion(
             logger.error("run_ingestion: NER model failed to load: %s", exc)
             raise RuntimeError(
                 "מודל ה-NER אינו זמין — טעינת קבצים חסומה במצב production. "
-                "יש להריץ setup.bat כדי להוריד ולהמיר את המודל."
+                "יש להעתיק את תיקיית models מקובץ ה-ZIP של הגרסה לתיקיית המערכת."
             ) from exc
         logger.warning(
             "run_ingestion: run_mode=test — NER model unavailable (%s). "
