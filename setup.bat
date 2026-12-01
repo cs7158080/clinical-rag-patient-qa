@@ -43,8 +43,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0create_shortcut.ps1"
 if errorlevel 1 goto fail
 
 echo [6/6] Scheduling the daily load reminder...
+rem A reminder problem must never fail setup (update.bat would roll the update back).
 uv run python -m app.reminder register
-if errorlevel 1 goto fail
+if errorlevel 1 echo WARNING: the daily load reminder was not scheduled - see above. Setup continues.
 
 echo.
 echo Setup complete. Double-click the desktop icon to open the application.

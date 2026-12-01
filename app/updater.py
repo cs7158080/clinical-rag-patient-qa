@@ -282,7 +282,8 @@ def apply_update(zip_path: str, install_dir: str, stamp: Optional[str] = None) -
 
 def cmd_apply(arg: Optional[str], install_dir: str = ROOT_DIR) -> int:
     if app_running():
-        raise UpdateError("the application is running - close its window and run update.bat again")
+        raise UpdateError(f"port {SERVER_PORT} is in use - close the application window "
+                          "(or the program using that port) and run update.bat again")
     zip_path = find_update_zip(arg, install_dir)
     print(f"Update file: {zip_path}")
     with zipfile.ZipFile(zip_path) as zf:
@@ -317,7 +318,8 @@ def cmd_rollback(auto: bool, install_dir: str = ROOT_DIR) -> int:
     if not backups:
         raise UpdateError("no backup found - nothing to roll back")
     if not auto and app_running():
-        raise UpdateError("the application is running - close its window and run update.bat /rollback again")
+        raise UpdateError(f"port {SERVER_PORT} is in use - close the application window "
+                          "(or the program using that port) and run update.bat /rollback again")
     restore_backup(backups[-1], install_dir, with_data=auto)
     print(f"Restored code from {backups[-1]}")
     if not auto:

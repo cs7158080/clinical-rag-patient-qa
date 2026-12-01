@@ -173,7 +173,8 @@ def test_apply_replaces_code_keeps_data_and_settings(tmp_path, install):
     assert _read(backup, "data/reid_map.json") == "{}"
 
 
-def test_rollback_restores_previous_code(tmp_path, install):
+def test_rollback_restores_previous_code(tmp_path, install, monkeypatch):
+    monkeypatch.setattr(updater, "app_running", lambda: False)    # independent of this PC
     updater.apply_update(_release(tmp_path), install, stamp="2026-12-01_100000")
     _write(install, "data/clinical_rag.db", "loaded after the update")
 
@@ -248,7 +249,7 @@ def test_version_warning_on_downgrade():
 
 def test_apply_refuses_while_app_runs(install, monkeypatch):
     monkeypatch.setattr(updater, "app_running", lambda: True)
-    with pytest.raises(UpdateError, match="running"):
+    with pytest.raises(UpdateError, match="port 7860 is in use"):
         updater.cmd_apply(None, install_dir=install)
 
 

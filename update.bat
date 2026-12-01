@@ -8,7 +8,7 @@ rem Keeps data\ (DB, reid_map.json), logs\, models\ (unless the ZIP has one), .e
 
 rem This file is itself replaced by the update, so it runs from a copy in %TEMP%.
 if /i "%~2"=="__fromtemp" goto run
-set "TMPBAT=%TEMP%\ClinicalQA-update.bat"
+set "TMPBAT=%TEMP%\ClinicalQA-update-%RANDOM%.bat"
 copy /y "%~f0" "%TMPBAT%" >nul
 if errorlevel 1 (
     echo ERROR: could not copy update.bat to %TEMP%.

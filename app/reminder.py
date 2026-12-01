@@ -126,8 +126,10 @@ def build_register_script(root_dir: str, time_hhmm: str) -> str:
         f"-At {_ps_quote(time_hhmm)}",
         # -At stores the start in UTC ("…Z"), which drifts an hour with daylight saving;
         # a zone-less local boundary keeps the reminder at the same wall-clock time.
-        f"$trigger.StartBoundary = [DateTime]::Today.Add([TimeSpan]{_ps_quote(time_hhmm)})"
-        ".ToString('s')",
+        # A boundary already past would count as "missed" and pop up right at setup.
+        f"$start = [DateTime]::Today.Add([TimeSpan]{_ps_quote(time_hhmm)})",
+        "if ($start -le (Get-Date)) { $start = $start.AddDays(1) }",
+        "$trigger.StartBoundary = $start.ToString('s')",
         "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
         "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)",

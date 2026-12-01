@@ -106,6 +106,9 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
    previous code and `data/` are restored automatically.
    **Install older than this mechanism** (no `update.bat` / `app\updater.py` yet): copy those two
    files from the ZIP into `C:\ClinicalQA` first, then drag the ZIP onto `update.bat` as above.
+   Keep the ZIP's built name (no `%`, `&` or `^` in the path). Release ZIPs built before
+   `update.bat` existed cannot be applied with it — go back past this version with
+   `/rollback` or a manual extract.
 3. **Roll back** by hand: `update.bat /rollback` restores the code from the last backup (not
    `data/` — its pre-update copy stays in the backup folder).
 

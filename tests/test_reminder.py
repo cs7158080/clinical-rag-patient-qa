@@ -52,7 +52,9 @@ def test_register_script_sun_to_thu_with_catch_up():
     assert "-DaysOfWeek Sunday,Monday,Tuesday,Wednesday,Thursday" in script
     assert "-At '08:30'" in script
     assert "-StartWhenAvailable" in script
-    assert "$trigger.StartBoundary = [DateTime]::Today.Add([TimeSpan]'08:30').ToString('s')" in script
+    assert "$start = [DateTime]::Today.Add([TimeSpan]'08:30')" in script
+    assert "if ($start -le (Get-Date)) { $start = $start.AddDays(1) }" in script
+    assert "$trigger.StartBoundary = $start.ToString('s')" in script
     assert r"'C:\Clinic''s QA\.venv\Scripts\pythonw.exe'" in script   # quoted for PowerShell
     assert f"-TaskName '{reminder.TASK_NAME}'" in script and "-Force" in script
 
