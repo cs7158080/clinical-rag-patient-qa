@@ -1,24 +1,4 @@
-"""
-updater.py — Apply a release ZIP over an installed copy of the app (F9). Driven by update.bat.
-
-    python -m app.updater apply [zip]     replace the code from the ZIP (backup first)
-    python -m app.updater rollback        restore the latest backup (code only)
-    python -m app.updater rollback --auto restore code AND data/ (update.bat, after a failed setup)
-    python -m app.updater notify <ok|failed|rolledback|rollback_ok>   Hebrew result box
-
-Decisions (DELIVERY.md, F9-1..F9-7):
-- ZIP = build_release.py output (code-only `--update` or full); found from the argument
-  (drag-and-drop onto update.bat) or the newest ClinicalQA-*.zip in the install folder.
-- Never touched: data/ (DB, reid_map.json), logs/, .venv/, backups/, .env, config.yaml.
-  models/ is replaced only when the ZIP contains it.
-- Code folders (app/, scripts/, tests/, tamplates/ — and models/ when shipped) are mirrored:
-  files missing from the ZIP are removed. Root files are overwritten.
-- Before any change: backup of every file that will be overwritten or removed, plus data/,
-  under backups/<timestamp>/; a failure while copying restores it at once. Last 3 kept.
-- Refuses while the app is running (port 7860 busy).
-- Console output stays English (Hebrew breaks on cmd code pages); the final result is a
-  short Hebrew message box.
-"""
+"""Apply a release ZIP over an installed copy (driven by update.bat), with backup and rollback."""
 
 import datetime
 import glob
@@ -44,8 +24,8 @@ BACKUP_DIR = "backups"
 MAX_BACKUPS = 3
 REQUIRED = ("VERSION", "setup.bat", "update.bat", "pyproject.toml", "uv.lock", "app/desktop.py")
 SERVER_HOST = "127.0.0.1"
-SERVER_PORT = 7860  # app.main.SERVER_PORT (not imported: app.main pulls in gradio)
-NO_DIALOG_ENV = "CLINICALQA_NO_DIALOG"  # test hook: print the result instead of a message box
+SERVER_PORT = 7860  # = app.main.SERVER_PORT; importing app.main would load gradio
+NO_DIALOG_ENV = "CLINICALQA_NO_DIALOG"
 
 NOTIFY_MESSAGES = {
     "ok": "העדכון הושלם בהצלחה. אפשר לפתוח את המערכת.",
@@ -56,21 +36,17 @@ NOTIFY_MESSAGES = {
 
 
 class UpdateError(Exception):
-    """The update cannot run; the message says what to do (English, console)."""
+    pass
 
 
 @dataclass
 class UpdatePlan:
-    write: list = field(default_factory=list)   # rel paths extracted from the ZIP
-    remove: list = field(default_factory=list)  # rel paths deleted from the install
+    write: list = field(default_factory=list)
+    remove: list = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Selecting and reading the ZIP
-# ---------------------------------------------------------------------------
 
 def find_update_zip(arg: Optional[str], install_dir: str) -> str:
-    """The ZIP given on the command line, else the newest ClinicalQA-*.zip in install_dir."""
     if arg:
         if not os.path.isfile(arg):
             raise UpdateError(f"update file not found: {arg}")
@@ -87,7 +63,7 @@ def find_update_zip(arg: Optional[str], install_dir: str) -> str:
 
 
 def zip_members(zf: zipfile.ZipFile) -> dict:
-    """{rel path: name in ZIP} for every file under ClinicalQA/. Rejects unsafe or incomplete ZIPs."""
+    """{rel path: name in ZIP}; rejects unsafe or incomplete ZIPs."""
     members = {}
     for name in zf.namelist():
         if name.endswith("/"):
@@ -106,7 +82,6 @@ def zip_members(zf: zipfile.ZipFile) -> dict:
 
 
 def is_kept(rel: str) -> bool:
-    """True for paths the update never writes or removes (client data and settings)."""
     parts = rel.split("/")
     name = parts[-1]
     if parts[0] in KEEP_DIRS:
@@ -128,7 +103,6 @@ def _existing_files(install_dir: str, top: str) -> list:
 
 
 def plan_update(members, install_dir: str) -> UpdatePlan:
-    """What to write and what to remove (mirror the code folders, keep client data)."""
     members = set(members)
     write = sorted(r for r in members if not is_kept(r))
     mirror = list(MIRROR_DIRS)
@@ -141,9 +115,6 @@ def plan_update(members, install_dir: str) -> UpdatePlan:
     return UpdatePlan(write=write, remove=remove)
 
 
-# ---------------------------------------------------------------------------
-# Backup / restore
-# ---------------------------------------------------------------------------
 
 def _copy(src: str, dst: str) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -151,7 +122,6 @@ def _copy(src: str, dst: str) -> None:
 
 
 def make_backup(install_dir: str, plan: UpdatePlan, stamp: str) -> str:
-    """Copy every file the plan overwrites or removes, plus data/, into backups/<stamp>/."""
     backup = os.path.join(install_dir, BACKUP_DIR, stamp)
     if os.path.exists(backup):
         raise UpdateError(f"backup folder already exists: {backup}")
@@ -172,7 +142,7 @@ def make_backup(install_dir: str, plan: UpdatePlan, stamp: str) -> str:
 
 
 def list_backups(install_dir: str) -> list:
-    """Backup folders, oldest first (names are sortable timestamps)."""
+    """Oldest first."""
     root = os.path.join(install_dir, BACKUP_DIR)
     if not os.path.isdir(root):
         return []
@@ -181,7 +151,6 @@ def list_backups(install_dir: str) -> list:
 
 
 def restore_backup(backup: str, install_dir: str, with_data: bool) -> None:
-    """Undo an update: remove files it created, copy the saved files back (and data/)."""
     with open(os.path.join(backup, "manifest.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
     for rel in manifest.get("created", []):
@@ -197,19 +166,14 @@ def restore_backup(backup: str, install_dir: str, with_data: bool) -> None:
 
 
 def prune_backups(install_dir: str, keep: int = MAX_BACKUPS) -> list:
-    """Delete all but the newest *keep* backups; return the removed folders."""
     old = list_backups(install_dir)[:-keep] if keep else list_backups(install_dir)
     for path in old:
         shutil.rmtree(path)
     return old
 
 
-# ---------------------------------------------------------------------------
-# Version / config reporting
-# ---------------------------------------------------------------------------
 
 def parse_version(text: str) -> dict:
-    """VERSION file (key=value lines) → dict."""
     out = {}
     for line in (text or "").splitlines():
         key, sep, value = line.partition("=")
@@ -219,7 +183,6 @@ def parse_version(text: str) -> dict:
 
 
 def version_warning(old: dict, new: dict) -> Optional[str]:
-    """Warning text when the new release is older than the installed one (ISO dates)."""
     if old.get("date") and new.get("date") and new["date"] < old["date"]:
         return (f"WARNING: the update ({new['date']}) is OLDER than the installed "
                 f"version ({old['date']}) - continuing (intentional downgrade?)")
@@ -237,7 +200,6 @@ def _dotted_keys(mapping: dict, prefix: str = "") -> set:
 
 
 def new_config_keys(new_config_text: str, client_config_path: str) -> list:
-    """Keys in the release's config.yaml that the client's config.yaml lacks (F9-4: report only)."""
     new = yaml.safe_load(new_config_text) or {}
     client = {}
     if os.path.isfile(client_config_path):
@@ -252,13 +214,9 @@ def app_running(host: str = SERVER_HOST, port: int = SERVER_PORT) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
-# ---------------------------------------------------------------------------
-# Apply
-# ---------------------------------------------------------------------------
 
 def apply_update(zip_path: str, install_dir: str, stamp: Optional[str] = None) -> str:
-    """Back up, then replace the code from *zip_path*. Returns the backup folder.
-    Any failure while changing files restores the backup before re-raising."""
+    """Returns the backup folder; a failure while copying restores it."""
     if os.path.isdir(os.path.join(install_dir, ".git")):
         raise UpdateError(f"{install_dir} is a git checkout - update it with git, not update.bat")
     stamp = stamp or datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -329,7 +287,7 @@ def cmd_rollback(auto: bool, install_dir: str = ROOT_DIR) -> int:
 
 def cmd_notify(kind: str) -> int:
     message = NOTIFY_MESSAGES.get(kind, NOTIFY_MESSAGES["failed"])
-    if os.environ.get(NO_DIALOG_ENV):  # dry runs: no message box
+    if os.environ.get(NO_DIALOG_ENV):
         print(f"{NO_DIALOG_ENV} set - result box not shown ({kind})")
         return 0
     from app.desktop import MB_ICONERROR, MB_ICONINFORMATION, show_message
