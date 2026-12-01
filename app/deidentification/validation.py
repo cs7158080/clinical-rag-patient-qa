@@ -7,7 +7,7 @@ Pinecone, Claude).
 
 Public API
 ----------
-validate_deidentified(text, reid_map) -> ValidationResult
+validate_deidentified(text, reid_map, skip_values=frozenset()) -> ValidationResult
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
@@ -68,17 +68,21 @@ def _check_regex_patterns(text: str) -> bool:
     return True
 
 
-def _check_reid_map_values(text: str, reid_map: dict) -> bool:
+def _check_reid_map_values(
+    text: str, reid_map: dict, skip_values: "frozenset[str] | set[str]" = frozenset()
+) -> bool:
     """Return True (clean) if no value from the re-id map appears in *text*.
 
     Values the sweep word-matches use the identical matcher (`value_regex`:
     whole word + one optional prefix letter), so the gate never blocks on a
     fragment the sweep correctly left alone. Short / ASCII-alphanumeric values
     (which the sweep skips) are still checked as raw substrings.
+    *skip_values* (other patients' single name words, N5) are the values the
+    sweep was told to leave alone, so they are not checked here either.
     A hit means a substitution was missed during Pass 1.
     """
     for raw_value in reid_map.values():
-        if not raw_value:
+        if not raw_value or raw_value in skip_values:
             continue
         if is_matchable_value(raw_value):
             hit = value_regex(raw_value).search(text) is not None
@@ -163,7 +167,9 @@ def _check_ner_rescan(text: str) -> bool:
 _TOKEN_SCRUB = re.compile(r"(?:PERSON|INST|ID|PHONE|EMAIL)_[0-9a-f]{64}")
 
 
-def validate_deidentified(text: str, reid_map: dict) -> ValidationResult:
+def validate_deidentified(
+    text: str, reid_map: dict, skip_values: "frozenset[str] | set[str]" = frozenset()
+) -> ValidationResult:
     """Run all three de-identification validation checks in order.
 
     Checks are applied in order: regex → reid_map → ner_rescan.
@@ -181,7 +187,7 @@ def validate_deidentified(text: str, reid_map: dict) -> ValidationResult:
     if not _check_regex_patterns(text):
         return ValidationResult(passed=False, failure_type="regex")
 
-    if not _check_reid_map_values(text, reid_map):
+    if not _check_reid_map_values(text, reid_map, skip_values):
         return ValidationResult(passed=False, failure_type="reid_map")
 
     if not _check_ner_rescan(text):

@@ -29,9 +29,10 @@ from llama_index.core.workflow import (  # type: ignore
 )
 
 from app.deidentification.deid import (
+    collect_name_variants,
     deidentify_text,
+    name_words,
     sweep_reid_values,
-    validate_name_variants,
 )
 from app.deidentification.ner import load_ner_model
 from app.deidentification.reid_map import (
@@ -133,6 +134,23 @@ def _iso_date(value: Optional[str]) -> Optional[date]:
         return date.fromisoformat(value) if value else None
     except ValueError:
         return None
+
+
+def _other_patient_name_words(file_path: str, patient_folder_name: str) -> "set[str]":
+    """Single name words of the other patients in this file's patients root (N5).
+
+    Patients are the sibling folders of the file's patient folder; only folder
+    names are read, never their files.
+    """
+    root = os.path.dirname(os.path.dirname(file_path))
+    try:
+        folders = [
+            f for f in os.listdir(root)
+            if f != patient_folder_name and os.path.isdir(os.path.join(root, f))
+        ]
+    except OSError:
+        return set()
+    return name_words(folders)
 
 
 class FamilyAStoreEvent(Event):
@@ -244,29 +262,18 @@ class IngestionWorkflow(Workflow):
     async def deidentify_step(
         self, ctx: Context, ev: ParsedEvent
     ) -> Union[DeidentifiedEvent, BlockedEvent]:
-        """Validate name variants, apply Pass 1 de-identification, run Pass 2 gate."""
+        """Collect name forms, apply Pass 1 de-identification, run Pass 2 gate."""
 
         patient_folder_name = ev.parsed_data["patient_folder_name"]
         file_path = ev.parsed_data["file_path"]
 
-        # Validate name variants from the three sources
+        # Name forms: folder + header `שם:` — never blocks (item 6).
         header_name = ev.parsed_data.get("header", {}).get("name")
-        filename = os.path.basename(file_path)
-        variants, had_conflict = validate_name_variants(
-            patient_folder_name, filename, header_name
-        )
+        variants = collect_name_variants(patient_folder_name, header_name)
 
-        if had_conflict:
-            logger.error(
-                "deidentify_step: name conflict detected for %s "
-                "(conflict type: last_name_mismatch)",
-                file_path,
-            )
-            return BlockedEvent(
-                reason="name_conflict",
-                message="שם המטופל בכותרת הקובץ שונה משם התיקייה",
-                file_path=file_path,
-            )
+        # N5: single words of OTHER patients' names are replaced only in their
+        # own files — the global sweep and the Pass 2 known-value check skip them.
+        skip_values = _other_patient_name_words(file_path, patient_folder_name) - name_words(variants)
 
         # Ensure the patient entity exists in the re-id map; the patient_id
         # IS the key of the patient's PERSON entry (identity by construction).
@@ -325,21 +332,21 @@ class IngestionWorkflow(Workflow):
         # discovered in ALL fields of this file (and previous files), so a
         # name NER missed in one block but caught in another is still replaced.
         deid_data["sections"] = {
-            k: sweep_reid_values(v, self._reid_map)
+            k: sweep_reid_values(v, self._reid_map, skip_values)
             for k, v in deid_data["sections"].items()
         }
         if ev.template_type in ("diagnosis", "clinic_visit_summary"):
             deid_data["domains"] = {
-                k: sweep_reid_values(v, self._reid_map)
+                k: sweep_reid_values(v, self._reid_map, skip_values)
                 for k, v in deid_data["domains"].items()
             }
         else:
             deid_data["goals_rows"] = [
-                {**r, "goals_text": sweep_reid_values(r["goals_text"], self._reid_map)}
+                {**r, "goals_text": sweep_reid_values(r["goals_text"], self._reid_map, skip_values)}
                 for r in deid_data["goals_rows"]
             ]
             deid_data["session_blocks"] = [
-                {**b, "session_text": sweep_reid_values(b["session_text"], self._reid_map)}
+                {**b, "session_text": sweep_reid_values(b["session_text"], self._reid_map, skip_values)}
                 for b in deid_data["session_blocks"]
             ]
 
@@ -352,7 +359,7 @@ class IngestionWorkflow(Workflow):
         )
         all_text = " ".join(t for t in all_texts if t)
 
-        validation_result = validate_deidentified(all_text, self._reid_map)
+        validation_result = validate_deidentified(all_text, self._reid_map, skip_values)
         if not validation_result.passed:
             logger.error(
                 "deidentify_step: Pass 2 validation failed for %s: %s",

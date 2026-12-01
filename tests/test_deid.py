@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from app.deidentification.deid import deidentify_text, validate_name_variants
+from app.deidentification.deid import collect_name_variants, deidentify_text
 from app.deidentification.validation import validate_deidentified
 from app.deidentification.reid_map import (
     add_entity,
@@ -43,8 +43,7 @@ def _deid(text: str, reid_map: dict | None = None) -> str:
     """Convenience wrapper: run deidentify_text with the test patient."""
     if reid_map is None:
         reid_map = _base_reid_map()
-    variants, conflict = validate_name_variants(_PATIENT_FOLDER, "", None)
-    assert not conflict, "Test helper: unexpected name conflict"
+    variants = collect_name_variants(_PATIENT_FOLDER, None)
     return deidentify_text(
         text=text,
         patient_folder_name=_PATIENT_FOLDER,
@@ -326,71 +325,3 @@ def test_reidentify_text_multiple_tokens():
     assert institution in result
     assert name_token not in result
     assert inst_token not in result
-
-
-# ---------------------------------------------------------------------------
-# Name variant validation
-# ---------------------------------------------------------------------------
-
-def test_name_variant_valid():
-    """When the filename last name matches the canonical last name, no conflict is raised."""
-    patient_folder = "כהן יוסי"
-    filename = "אבחון בנים כהן יוסי.docx"
-    header_name = None
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is False
-    # Canonical name must always be first in the variant list
-    assert variants[0] == patient_folder
-
-
-def test_name_variant_conflict():
-    """When the filename contains a different last name, a conflict must be returned."""
-    patient_folder = "כהן יוסי"
-    filename = "אבחון בנים לוי דוד.docx"  # different last name
-    header_name = None
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is True
-    assert variants == []
-
-
-def test_name_variant_header_accepted():
-    """A header name whose last word matches the canonical last word is accepted.
-
-    Implementation note: the code uses the LAST word of patient_folder_name as the
-    canonical "last name" key.  For folder "כהן יוסי" the canonical key is "יוסי".
-    A header variant is accepted when its own last word also equals "יוסי".
-    """
-    patient_folder = "כהן יוסי"
-    filename = ""
-    # Header whose last word matches the canonical key ("יוסי")
-    header_name = "שרה יוסי"  # different first word, same last word
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is False
-    assert patient_folder in variants
-    assert header_name in variants
-
-
-def test_name_variant_header_conflict():
-    """A header name with a different last name triggers a conflict."""
-    patient_folder = "כהן יוסי"
-    filename = ""
-    header_name = "דוד לוי"  # entirely different name
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is True
-    assert variants == []
-
-
-def test_name_variant_empty_folder():
-    """An empty patient_folder_name returns an empty list without conflict."""
-    variants, had_conflict = validate_name_variants("", "anything.docx", None)
-
-    assert variants == []
-    assert had_conflict is False
