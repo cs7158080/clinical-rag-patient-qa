@@ -57,13 +57,6 @@ def add_entity(reid_map: dict, entity_type: str, value: str) -> str:
     """Add an entity to the re-id map and return its token.
 
     entity_type: 'PERSON' | 'ID' | 'INST' | 'PHONE' | 'EMAIL'
-
-    Lookup-or-mint: if *value* already has a key in the map, that key is
-    reused (idempotency comes from the map, not from a hash function);
-    otherwise a fresh random 64-hex key is minted via secrets.token_hex(32).
-    Keys are NOT derivable from values — a dictionary attack on the keys is
-    impossible, and losing the map means keys cannot be recomputed.
-    Returns the token string, e.g. 'PERSON_a3f7b2...'.
     """
     for hash_hex, existing_value in reid_map.items():
         if existing_value == value:

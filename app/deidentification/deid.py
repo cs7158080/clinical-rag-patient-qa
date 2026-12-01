@@ -10,9 +10,8 @@ validate_name_variants(patient_folder_name, filename, header_name) -> (list[str]
 import logging
 import re
 
-from .reid_map import add_entity, patient_id_from_folder  # noqa: F401 (re-export)
+from .reid_map import add_entity
 from .ner import extract_entities, is_model_loaded
-from .validation import validate_deidentified, ValidationResult  # noqa: F401 (re-export)
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +109,7 @@ def deidentify_text(
                 token = add_entity(reid_map, "PERSON", entity_text)
                 # Warn if this is a person who is NOT the patient
                 if token != patient_token:
-                    logger.warning(
+                    logger.info(
                         "deidentify_text: additional PER entity detected. "
                         "token=%s source=%s",
                         token,
@@ -122,8 +121,6 @@ def deidentify_text(
                 continue
 
             # Replace the specific span (offset-based, since we sorted descending)
-            start = entity["start"]
-            end = entity["end"]
             text = text[:start] + token + text[end:]
 
     # ------------------------------------------------------------------

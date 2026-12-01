@@ -10,10 +10,6 @@ route_step         : Route de-identified data to the correct storage branch.
 store_family_a_step: Store Family A chunks (sections + domain findings) in SQLite.
 embed_step         : Embed treatment plan chunks via Cohere.
 store_treatment_step: Upsert vectors to Pinecone, store chunks in SQLite.
-
-Module-level entry point
-------------------------
-run_ingestion(patients_root, config, reid_map, db_path, pinecone_index)
 """
 
 import hashlib
@@ -190,7 +186,7 @@ class IngestionWorkflow(Workflow):
         filename = os.path.basename(file_path)
         patient_folder_name = os.path.basename(os.path.dirname(file_path))
 
-        # Document type from the filename only (PLAN.md 3-X) — before reading,
+        # Document type from the filename only — before reading,
         # so an unrecognised file is never opened.
         matched = classify_filename(filename)
         if not matched:
@@ -205,7 +201,8 @@ class IngestionWorkflow(Workflow):
 
         # Hash check
         try:
-            file_bytes = open(file_path, "rb").read()
+            with open(file_path, "rb") as fh:
+                file_bytes = fh.read()
         except OSError as exc:
             logger.error("parse_step: cannot read file %s: %s", file_path, exc)
             return StopEvent(result=IngestResult(
@@ -233,7 +230,7 @@ class IngestionWorkflow(Workflow):
 
         parsed_data["file_hash"] = file_hash
 
-        # Date of birth: a full date → ISO, anything else → warning, not stored (28a-2)
+        # Date of birth: a full date → ISO, anything else → warning, not stored
         header = parsed_data["header"]
         header["date_of_birth"], dob_warnings = normalize_date_of_birth(header.get("date_of_birth"))
         parsed_data["warnings"] = parsed_data.get("warnings", []) + dob_warnings
@@ -243,7 +240,6 @@ class IngestionWorkflow(Workflow):
     # ------------------------------------------------------------------
     # Step 2: De-identify
     # ------------------------------------------------------------------
-
     @step
     async def deidentify_step(
         self, ctx: Context, ev: ParsedEvent
@@ -278,12 +274,9 @@ class IngestionWorkflow(Workflow):
         patient_id = token_to_hash(patient_token)
 
         deid_data = dict(ev.parsed_data)
-        # Preserve parent_domains mapping (needed for domain storage in store_family_a_step)
-        if "parent_domains" not in deid_data:
-            deid_data["parent_domains"] = {}
 
         # Apply de-identification to all text fields based on template type.
-        # Sections: Family A document sections, or treatment-plan header fields (T2 5-ד)
+        # Sections: Family A document sections, or treatment-plan header fields
         deid_data["sections"] = {
             section_key: deidentify_text(
                 text, patient_folder_name, variants, self._reid_map, file_path
@@ -428,8 +421,8 @@ class IngestionWorkflow(Workflow):
         """Store the patient's DOB (ISO) unless ANOTHER file already stored a different one.
 
         The first stored value stays and a differing value from another file is a
-        warning (28a-3); re-ingesting the file the stored value came from replaces it
-        (28a-4). A legacy raw value (stored before T2) is replaced silently.
+        warning; re-ingesting the file the stored value came from replaces it
+        . A legacy raw value (stored before T2) is replaced silently.
         """
         if not dob:
             return []
@@ -487,7 +480,6 @@ class IngestionWorkflow(Workflow):
         file_path: str = data["file_path"]
         parent_domains: dict = data.get("parent_domains", {})
 
-        # Old rows out, new rows in, file marked ingested — all or nothing (24a, T2 6-א/6-ג)
         try:
             with transaction(self._db_path) as conn:
                 delete_rows_for_file(self._db_path, file_path, conn=conn)
@@ -764,31 +756,3 @@ async def run_ingestion(
                 results.append((file_path, result))
 
     return results
-
-
-if __name__ == "__main__":
-    import asyncio
-    from app.config import get_config
-    from app.storage.pinecone_client import init_pinecone
-    from app.deidentification.reid_map import load as load_reid_map
-
-    async def run():
-        config = get_config()
-        db_path = os.path.join(config.data_dir, "clinical_rag.db")
-        reid_map_path = os.path.join(config.data_dir, "reid_map.json")
-        reid_map = load_reid_map(reid_map_path)
-        pinecone_index = init_pinecone(config.pinecone_api_key, config.pinecone.index_name)
-
-        result = await run_ingestion(
-            patients_roots=config.patients_roots,
-            config=config,
-            reid_map=reid_map,
-            db_path=db_path,
-            pinecone_index=pinecone_index,
-        )
-        return result
-
-    asyncio.run(run())
-
-
-        

@@ -25,18 +25,17 @@ _session = None       # onnxruntime.InferenceSession
 _tokenizer = None     # transformers.AutoTokenizer
 _label_map = None     # dict[int, str]  e.g. {0: "O", 1: "B-PER", ...}
 
-# Default label map for avichr/heBERT_NER.
-# Used as a fallback when config.json does not contain "id2label".
+# Label map of avichr/heBERT_NER, identical to "id2label" in its config.json.
+# Used as a fallback only when config.json is missing altogether.
 _DEFAULT_LABEL_MAP: "dict[int, str]" = {
-    0: "O",
-    1: "B-PER",
-    2: "I-PER",
-    3: "B-ORG",
-    4: "I-ORG",
-    5: "B-LOC",
-    6: "I-LOC",
-    7: "B-MISC",
-    8: "I-MISC",
+    0: "B_TIME",
+    1: "B_PERS",
+    2: "B_MONEY",
+    3: "B_ORG",
+    4: "B_PERCENT",
+    5: "O",
+    6: "B_LOC",
+    7: "B_DATE",
 }
 
 
@@ -59,6 +58,8 @@ def load_ner_model(models_dir: str) -> None:
 
     Raises FileNotFoundError with an actionable message if the directory or
     model file is missing (i.e. the models folder was not copied / built yet).
+    Raises ValueError if config.json exists but has no labels: without them
+    every token would be labelled "O" and no entity would ever be found.
 
     This function is safe to call multiple times — subsequent calls are no-ops.
     """
@@ -84,6 +85,28 @@ def load_ner_model(models_dir: str) -> None:
             "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
         )
 
+    # Load label map from config.json. This runs before _session is assigned so
+    # a bad config can never leave is_model_loaded() True without usable labels.
+    config_file = os.path.join(onnx_path, "config.json")
+    if os.path.isfile(config_file):
+        with open(config_file, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        raw_id2label = cfg.get("id2label")
+        if not raw_id2label:
+            raise ValueError(
+                f"config.json has no 'id2label' labels: {config_file}\n"
+                "Copy the 'models' folder from the release ZIP into the project folder.\n"
+                "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
+            )
+        # config.json stores keys as strings; convert to int
+        _label_map = {int(k): v for k, v in raw_id2label.items()}
+    else:
+        logger.warning(
+            "config.json not found in %s — using default heBERT_NER label map.",
+            onnx_path,
+        )
+        _label_map = dict(_DEFAULT_LABEL_MAP)
+
     # Load tokenizer (transformers — CPU only, no torch required for tokenisation)
     from transformers import AutoTokenizer  # noqa: PLC0415
     _tokenizer = AutoTokenizer.from_pretrained(onnx_path)
@@ -99,21 +122,6 @@ def load_ner_model(models_dir: str) -> None:
     _so.inter_op_num_threads = 1
     _so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     _session = ort.InferenceSession(model_file, sess_options=_so)
-
-    # Load label map from config.json
-    config_file = os.path.join(onnx_path, "config.json")
-    if os.path.isfile(config_file):
-        with open(config_file, "r", encoding="utf-8") as fh:
-            cfg = json.load(fh)
-        raw_id2label = cfg.get("id2label", {})
-        # config.json stores keys as strings; convert to int
-        _label_map = {int(k): v for k, v in raw_id2label.items()}
-    else:
-        logger.warning(
-            "config.json not found in %s — using default heBERT_NER label map.",
-            onnx_path,
-        )
-        _label_map = dict(_DEFAULT_LABEL_MAP)
 
     logger.info("NER model loaded from %s", onnx_path)
 

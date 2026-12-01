@@ -7,6 +7,8 @@ window splitting, offset mapping back to full-text coordinates, and
 overlap-zone deduplication only. All names are fictitious.
 """
 
+import json
+
 import pytest
 
 from app.deidentification import ner
@@ -82,3 +84,18 @@ def test_entity_spanning_stride_boundary(fake_model):
 def test_model_not_loaded_raises():
     with pytest.raises(RuntimeError):
         ner.extract_entities("טקסט כלשהו")
+
+
+@pytest.mark.parametrize("config", [{}, {"id2label": {}}])
+def test_config_without_labels_refuses_to_load(tmp_path, monkeypatch, config):
+    """No labels means no entities, so loading must fail and report not-loaded."""
+    monkeypatch.setattr(ner, "_session", None)
+    model_dir = tmp_path / "heBERT_NER_onnx"
+    model_dir.mkdir()
+    (model_dir / "model.onnx").write_bytes(b"")
+    (model_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="id2label"):
+        ner.load_ner_model(str(tmp_path))
+
+    assert not ner.is_model_loaded()

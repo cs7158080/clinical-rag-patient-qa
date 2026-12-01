@@ -103,7 +103,7 @@ _DOMAIN_NAMES: list[tuple[str, str]] = sorted(
 def _match_domain(line: str) -> Optional[tuple[str, str]]:
     """(domain, text after the heading) when *line* is a domain heading, else None.
 
-    Whole word only (5-ב): the name is followed by end of line, whitespace,
+    Whole word only: the name is followed by end of line, whitespace,
     ':' or a dash — 'תחבירית…' is not the 'תחביר' heading.
     """
     for name, domain in _DOMAIN_NAMES:
