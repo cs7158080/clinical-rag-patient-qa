@@ -14,6 +14,8 @@ from app.generation.qa import run_query
 from app.generation.summary_generator import run_generate_summary
 from app.ingestion.pipeline import run_ingestion
 from app.ingestion.result import format_report
+from app.netfree import guess_service, is_netfree_block, netfree_message
+from app.reminder import write_last_load
 from app.ui.patient_files import list_patient_files
 
 logger = logging.getLogger(__name__)
@@ -126,6 +128,8 @@ def build_app(config: AppConfig, db_path: str, pinecone_index, reid_map_path: st
             return result
         except Exception as e:
             logger.error(f"Query error: {e}")
+            if is_netfree_block(e):  # K7 — extraction / retrieval call blocked
+                return netfree_message(guess_service(e))
             return "אירעה שגיאה. נסי שוב."
 
     async def ingest_files():
@@ -139,6 +143,12 @@ def build_app(config: AppConfig, db_path: str, pinecone_index, reid_map_path: st
         except Exception as e:
             logger.exception("Ingestion error")
             return f"שגיאה בטעינה: {e}"
+
+        # F5-4: a completed load run counts as "loaded today" (even with blocked files).
+        try:
+            write_last_load(config.data_dir)
+        except OSError:
+            logger.warning("Could not write the last-load marker", exc_info=True)
 
         if not results:
             return "לא נמצאו קבצי docx בתיקיית המטופלים."
