@@ -27,6 +27,13 @@ Every configuration also includes the deterministic patient-name step
 (folder name + each of its words), as production does. All found names are
 swept globally: whole word, one optional prefix letter ו/ה/ב/ל/מ/ש/כ.
 
+Production mode (--production)
+------------------------------
+Measures the app code itself instead of the simulation: ner.extract_entities
+(W400, 3 views), patterns.kept_entity_spans (all guards), N5 (a patient's
+name words are swept only in that patient's own files; NER finds globally)
+and the Pass 2 re-scan with add-and-replace. One row "production".
+
 Modes
 -----
 --cache FILE       : memoise NER output per window text across runs (delete it
@@ -65,6 +72,7 @@ from docx.table import Table, _Cell  # noqa: E402
 from docx.text.paragraph import Paragraph  # noqa: E402
 
 from app.deidentification import ner  # noqa: E402
+from app.deidentification.patterns import kept_entity_spans  # noqa: E402
 
 HEB = "֐-׿"
 PREFIX = "ובלמשכה"
@@ -399,7 +407,59 @@ class Evaluator:
                 "rescan_new": rescan_new}
 
 
+class ProductionEvaluator(Evaluator):
+    """The app's own scan + guards + N5 + re-scan (one configuration)."""
+
+    CFG = ("production",)
+
+    def configs(self):
+        yield self.CFG
+
+    def _extract(self, text: str) -> "list[dict]":
+        ents = ner.extract_entities(text)
+        return kept_entity_spans(text, ents)
+
+    def run_all(self) -> None:
+        w = ner._WINDOW_CHARS
+        offsets = list(ner._VIEW_OFFSETS)
+        assert ner._OVERLAP_CHARS == min(150, w // 3), "eval tiling != production tiling"
+        self.runner.prefetch([t for d in self.docs for t in view_texts(d["text"], w, offsets)])
+        orig = ner._extract_entities_window
+        ner._extract_entities_window = lambda t: self.runner.get(t)["ents"]
+        ner._session = ner._session or object()
+        try:
+            spans, found_ner = [], set()
+            for i, d in enumerate(self.docs):
+                for e in self._extract(d["text"]):
+                    spans.append((i, e["start"], e["end"], e["label"], e["text"], "scan"))
+                    found_ner.add(e["text"])
+            own = {d["patient"]: patient_names([d]) for d in self.docs}
+            found_by_doc = [found_ner | own[d["patient"]] for d in self.docs]
+
+            blanked = [blank_names(d["text"], found_by_doc[i]) for i, d in enumerate(self.docs)]
+            self.runner.prefetch([t for b in blanked for t in view_texts(b, w, offsets)])
+            rescan_new: "dict[str, set[str]]" = defaultdict(set)
+            for i, d in enumerate(self.docs):
+                for e in self._extract(blanked[i]):
+                    if e["text"] not in found_by_doc[i]:
+                        rescan_new[d["file"]].add(e["text"])
+                        spans.append((i, e["start"], e["end"], e["label"], e["text"],
+                                      "rescan:" + context(blanked[i], e["start"], e["end"])))
+            new = set().union(*rescan_new.values()) if rescan_new else set()
+            found_by_doc = [f | new for f in found_by_doc]
+            seconds = sum(self.runner.get(t)["sec"] for d in self.docs
+                          for t in view_texts(d["text"], w, offsets))
+        finally:
+            ner._extract_entities_window = orig
+        self.results[self.CFG] = {
+            "found": set().union(*found_by_doc), "found_by_doc": found_by_doc,
+            "spans": spans, "seconds": seconds, "rescan_new": rescan_new,
+        }
+
+
 def config_name(cfg) -> str:
+    if cfg == ProductionEvaluator.CFG:
+        return "production"
     w, v, r = cfg
     name = f"W{w} {v}{' +rescan' if r else ''}"
     return name + " (today)" if cfg == TODAY else name
@@ -512,7 +572,8 @@ def evaluate(ev: Evaluator, gold_path: str) -> None:
     for cfg in ev.configs():
         res = ev.results[cfg]
         found = res["found"]
-        masks = [covered_mask(d["text"], found) for d in ev.docs]
+        by_doc = res.get("found_by_doc") or [found] * len(ev.docs)
+        masks = [covered_mask(d["text"], by_doc[i]) for i, d in enumerate(ev.docs)]
         missed = [(i, s, e) for i, s, e in occ if not all(masks[i][s:e])]
         miss_set = set(missed)
 
@@ -523,7 +584,8 @@ def evaluate(ev: Evaluator, gold_path: str) -> None:
                    for s, e in gold_name_spans(d["text"], n, ctx))
         )
         noise = sorted(found & not_names)
-        noise_occ = sum(len(name_spans(d["text"], n)) for d in ev.docs for n in noise)
+        noise_occ = sum(len(name_spans(d["text"], n)) for i, d in enumerate(ev.docs)
+                        for n in noise if n in by_doc[i])
         ctx_noise = [n for n in outside if n in found and outside[n]]
         noise += [f"{n} (outside context)" for n in ctx_noise]
         noise_occ += sum(outside[n] for n in ctx_noise)
@@ -534,7 +596,7 @@ def evaluate(ev: Evaluator, gold_path: str) -> None:
             "occ_pct": 100.0 * (len(occ) - len(miss_set)) / max(1, len(occ)),
             "names": f"{names_ok}/{len(names)}",
             "noise": len(noise), "noise_occ": noise_occ, "noise_list": noise,
-            "rescan_docs": len(res["rescan_new"]) if cfg[2] else "-",
+            "rescan_docs": len(res["rescan_new"]) if cfg[-1] else "-",
             "sec_doc": res["seconds"] / n_docs,
             "unlabelled": unlabelled,
         })
@@ -578,6 +640,8 @@ def main() -> int:
     ap.add_argument("--gold", help="gold JSON file — print metrics per configuration")
     ap.add_argument("--workers", type=int, default=8, help="parallel NER processes (default 8)")
     ap.add_argument("--cache", help="JSON file memoising NER output per window text")
+    ap.add_argument("--production", action="store_true",
+                    help="measure the app's own scan/guards/N5/re-scan (one row)")
     args = ap.parse_args()
     if not args.harvest and not args.gold:
         ap.error("give --harvest and/or --gold")
@@ -585,7 +649,10 @@ def main() -> int:
     docs = load_corpus(args.root)
     print(f"{len(docs)} documents, {sum(len(d['text']) for d in docs)} chars", file=sys.stderr)
     runner = WindowRunner(args.models_dir, args.workers, args.cache)
-    ev = Evaluator(docs, args.window or [800, 400, 300], runner)
+    if args.production:
+        ev = ProductionEvaluator(docs, [ner._WINDOW_CHARS], runner)
+    else:
+        ev = Evaluator(docs, args.window or [800, 400, 300], runner)
     ev.run_all()
     if args.harvest:
         harvest(ev, args.harvest)
