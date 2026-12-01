@@ -17,16 +17,34 @@ Return JSON only, without explanation:
   "date_from": "YYYY-MM-DD or null",
   "date_to": "YYYY-MM-DD or null",
   "session_count": null,
+  "session_order": "recent|first",
   "template_type": "diagnosis|clinic_visit_summary|treatment_plan",
   "topic": "minimal topic as a string or null",
-  "intent": "summarize|find_specific|check_domain|compare_progress"
+  "intent": "summarize|find_specific|check_domain|compare_progress|goals_progress|compare_documents|get_age"
 }}
 
 Intent definitions:
 - summarize: summary of a period/documents
 - find_specific: searching for specific information
 - check_domain: the question concerns one of the fixed clinical domains listed below
-- compare_progress: comparing progress before/after
+- compare_progress: comparing progress before/after, or progress over time in general
+- goals_progress: the question asks about the treatment goals themselves — whether they were
+  met, how the child is progressing toward the goals, which goals were achieved
+  (words such as "יעדים", "מטרות", "היעדים שהוצבו"). Takes precedence over compare_progress
+  and check_domain whenever goals are mentioned.
+- compare_documents: the question asks to compare a diagnosis ("אבחון") with a treatment
+  summary ("סיכום טיפול", "בקשה להמשך טיפול", "סיכום ביניים") — both documents are named or
+  clearly meant. Set template_type="diagnosis".
+- get_age: the question asks for the child's age or date of birth
+  (e.g. "מה גיל הילד?", "בן כמה הוא?", "מתי נולדה?").
+
+Examples:
+- "מה גיל הילד?" → intent="get_age"
+- "האם הילד השיג את יעדי הטיפול?" → intent="goals_progress", template_type="treatment_plan"
+- "איך הוא מתקדם ביעדים של תחביר?" → intent="goals_progress", topic="תחביר"
+- "מה השתנה בין האבחון לסיכום הטיפול?" → intent="compare_documents", template_type="diagnosis"
+- "מה עשינו בפגישה הראשונה?" → intent="find_specific", session_count=1, session_order="first"
+- "מה היה באבחון הראשון?" → intent="find_specific", template_type="diagnosis", session_count=1, session_order="first"
 
 Document type (template_type) — decided only by the document the question names:
 {doc_type_rules}
@@ -53,12 +71,17 @@ means summarize, even if a domain name is also mentioned.
 For any other topic, return it as free text as before.
 
 Relative dates → ISO 8601 (today: {today}).
-session_count: integer when asking about recent sessions — 1 for "the last session", 3 for "last 3 sessions". null otherwise.
+session_count: integer when asking about a number of sessions or documents counted from the
+end or from the start — 1 for "the last session" or "the first session", 3 for "last 3
+sessions" or "first 3 sessions". null otherwise.
+session_order: "first" when the question counts from the start ("הראשונה", "הראשונות",
+"הראשון", "הכי מוקדם", "בהתחלה"); "recent" otherwise.
+A date range and session_count may appear together ("3 הפגישות האחרונות ב-2025").
 Return only valid JSON without markdown."""
 
 EXTRACTION_RETRY_SYSTEM = """The previous output was not valid JSON. Try again.
 Today: {today}. Return JSON only according to the schema:
-{{"date_from": null, "date_to": null, "session_count": null, "template_type": null, "topic": null, "intent": "find_specific"}}"""
+{{"date_from": null, "date_to": null, "session_count": null, "session_order": "recent", "template_type": null, "topic": null, "intent": "find_specific"}}"""
 
 
 def _doc_type_rules() -> str:

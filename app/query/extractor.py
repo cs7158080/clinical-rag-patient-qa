@@ -72,15 +72,18 @@ def extract_query_params(
                 topic=data.get("topic") or None,
                 intent=data.get("intent", "find_specific"),
                 session_limit=int(raw_count) if raw_count else None,
+                session_order="first" if data.get("session_order") == "first" else "recent",
             )
             logger.info(
-                "Extracted params: intent=%s template=%s topic=%s date_from=%s date_to=%s session_limit=%s",
+                "Extracted params: intent=%s template=%s topic=%s date_from=%s date_to=%s "
+                "session_limit=%s session_order=%s",
                 params.intent,
                 params.template_type,
                 params.topic,
                 params.date_from,
                 params.date_to,
                 params.session_limit,
+                params.session_order,
             )
             return params
         except (json.JSONDecodeError, KeyError, TypeError):

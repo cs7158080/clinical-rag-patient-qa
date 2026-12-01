@@ -89,7 +89,46 @@ Question: {question}
 
 Describe the progression over time: the starting point, what changed along the way,
 and where things stand in the most recent sessions. Anchor every observation to its
-session date."""
+session date.
+If the records include treatment goals ("יעדי טיפול"), relate the progress to those goals.
+If they include no goals, say in one short line that no treatment goals were found."""
+
+GOALS_PROGRESS_PROMPT = QA_SYSTEM_BASE + """
+
+The records below are grouped into periods. Each period starts with a line
+"=== תקופה N ... ===", followed by the treatment goals set at the start of that period
+("יעדי טיפול") and the treatment sessions held during that period ("טיפול").
+Plan header fields (such as מטרת על), if any, come before the first period.
+{context}
+
+Question: {question}
+
+Assess progress toward each goal, using ONLY the sessions of that goal's own period.
+For each period, write a bold heading with the period dates, then a Markdown table with
+the columns: יעד | עדויות מהמפגשים | מצב.
+- יעד: the goal, shortened.
+- עדויות מהמפגשים: short evidence, each item with its session date.
+- מצב: exactly one of: הושג / בהתקדמות / ללא שינוי מתועד / אין תיעוד.
+Never give a status other than "אין תיעוד" without dated evidence from that period's sessions.
+If the question asks about specific goals or a specific domain, include only those goals."""
+
+COMPARE_DOCUMENTS_PROMPT = QA_SYSTEM_BASE + """
+
+Below are two documents of the same patient, in chronological order (earlier first).
+Each record label names the document type, the section or domain, and the document date.
+{context}
+
+Question: {question}
+
+Compare the two documents.
+1. Start with a Markdown table per clinical domain, with the columns:
+   תחום | אבחון (<date>) | סיכום טיפול (<date>) | שינוי — with each document's date
+   (taken from its labels) in place of <date>.
+   Include every domain that appears in at least one document; write "לא מופיע" for a
+   domain missing in one of them. Keep cells short.
+2. Then, under a bold heading, short bullets comparing the other sections
+   (for example recommendations), only where both documents say something comparable.
+Do not invent a change that the documents do not state."""
 
 FAMILY_A_PROMPT = QA_SYSTEM_BASE + """
 
@@ -114,3 +153,10 @@ NO_SESSIONS_BEFORE = "לא נמצאו פגישות לפני התאריך המב�
 NO_SESSIONS_AFTER = "לא נמצאו פגישות אחרי התאריך המבוקש"
 REID_MAP_MISSING_WARNING = "לא ניתן להציג שמות — מפת הזיהוי חסרה"
 ANSWER_TRUNCATED_WARNING = "⚠️ התשובה ארוכה מדי ונקטעה. נסי לשאול שאלה ממוקדת יותר."
+NO_DATE_OF_BIRTH_MESSAGE = "לא נמצא תאריך לידה במסמכי המטופל. ייתכן שחסר בקובץ או שלא נקרא בטעינה."
+NO_GOALS_MESSAGE = "לא נמצאו יעדי טיפול בתוכניות הטיפול של המטופל — אין מול מה לבדוק התקדמות."
+NO_GOAL_SESSIONS_MESSAGE = "נמצאו יעדי טיפול, אך לא נמצאו מפגשים מתועדים לבדוק מולם את ההתקדמות."
+MISSING_DOCUMENT_FOR_COMPARE = "לא נמצא {document} למטופל — אין מול מה להשוות."
+SAME_DATE_DOCUMENTS_MESSAGE = (
+    "האבחון וסיכום הטיפול נושאים אותו תאריך ({date}) — השוואה ביניהם אינה נתמכת."
+)

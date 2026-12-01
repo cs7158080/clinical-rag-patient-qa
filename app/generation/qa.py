@@ -13,6 +13,7 @@ from app.deidentification.reid_map import reidentify_text, load as load_reid_map
 from app.prompts.qa import (
     SUMMARIZE_PROMPT, FIND_SPECIFIC_PROMPT, CHECK_DOMAIN_PROMPT,
     COMPARE_PROGRESS_PROMPT, PROGRESS_TREND_PROMPT, FAMILY_A_PROMPT,
+    GOALS_PROGRESS_PROMPT, COMPARE_DOCUMENTS_PROMPT,
     NO_RESULTS_MESSAGE, ERROR_MESSAGE, CANT_UNDERSTAND_MESSAGE,
     REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING
 )
@@ -104,6 +105,12 @@ class QueryWorkflow(Workflow):
                     context_after=after_text,
                     question=question,
                 )
+            elif params.intent == 'goals_progress':
+                context = '\n---\n'.join(result.chunks)
+                prompt = GOALS_PROGRESS_PROMPT.format(context=context, question=question)
+            elif params.intent == 'compare_documents':
+                context = '\n---\n'.join(result.chunks)
+                prompt = COMPARE_DOCUMENTS_PROMPT.format(context=context, question=question)
             elif params.intent == 'compare_progress':
                 # Dateless progress question — chunks is a chronological list
                 context = '\n---\n'.join(result.chunks)

@@ -11,14 +11,21 @@ The caller (generation/qa.py RetrieveStep) must handle both return types:
 """
 
 import logging
+from datetime import date
 
 from app.config import AppConfig
 from app.ingestion.adapter_a import PARENT_ONLY_DOMAINS
+from app.ingestion.classify import TYPE_LABELS
 from app.prompts.qa import (
+    MISSING_DOCUMENT_FOR_COMPARE,
+    NO_GOAL_SESSIONS_MESSAGE,
+    NO_GOALS_MESSAGE,
     NO_RESULTS_MESSAGE,
     NO_SESSIONS_AFTER,
     NO_SESSIONS_BEFORE,
+    SAME_DATE_DOCUMENTS_MESSAGE,
 )
+from app.query.age import age_answer
 from app.query.router import RouteDecision
 from app.storage import db, pinecone_client
 from app.storage.models import QueryParams, RetrievalResult
@@ -29,6 +36,12 @@ logger = logging.getLogger(__name__)
 def _dated_chunk(label: str, session_date: str, text: str) -> str:
     """Prefix chunk text with a Hebrew date header so dates reach the LLM."""
     return f"[{label} מתאריך {session_date}]\n{text}"
+
+
+def _family_a_label(template_type: str | None, label: str) -> str:
+    """Prefix a Family A section/domain label with its document type (F3-5): 'אבחון — <label>'."""
+    type_label = TYPE_LABELS.get(template_type or "")
+    return f"{type_label} — {label}" if type_label else label
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +95,18 @@ def retrieve(
     if strategy == 'pinecone':
         return _pinecone_retrieve(params, config, db_path, pinecone_index)
 
+    # -- age_sqlite (F1) — answered in code, returned as a str (no LLM) -----
+    if strategy == 'age_sqlite':
+        return _answer_age(db_path, params)
+
+    # -- goals_sqlite (F2) ---------------------------------------------------
+    if strategy == 'goals_sqlite':
+        return _fetch_goals_progress(db_path, params)
+
+    # -- compare_documents_sqlite (F3) ---------------------------------------
+    if strategy == 'compare_documents_sqlite':
+        return _fetch_compare_documents(db_path, params)
+
     # Unknown strategy — defensive fallback
     logger.error("Unknown retrieval strategy: %s", strategy)
     return NO_RESULTS_MESSAGE
@@ -91,18 +116,33 @@ def retrieve(
 # Strategy implementations
 # ---------------------------------------------------------------------------
 
-def _domain_chunks(db_path: str, patient_id: str, session_date: str) -> list[str]:
+def _domain_chunks(
+    db_path: str, patient_id: str, session_date: str, template_type: str | None = None
+) -> list[str]:
     """Domain findings for a document's date, as dated chunks.
 
     The ממצאי_האבחון section row holds only the intro line — the real findings
     live in domain_findings and must be merged into any full-document fetch.
+    *template_type* adds the document type to each label (F3-5).
     """
     findings = db.fetch_domain_findings_for_date(db_path, patient_id, session_date)
     return [
-        _dated_chunk(f.domain_name, f.session_date, f.domain_text_deidentified)
+        _dated_chunk(
+            _family_a_label(template_type, f.domain_name), f.session_date, f.domain_text_deidentified
+        )
         for f in findings
         if f.domain_text_deidentified
     ]
+
+
+def _family_a_doc_chunks(db_path: str, patient_id: str, template_type: str, doc: dict) -> list[str]:
+    """All sections + domain findings of one Family A document, labelled with its type."""
+    texts = [
+        _dated_chunk(_family_a_label(template_type, section), doc['session_date'], text)
+        for section, text in doc['sections'].items()
+        if text
+    ]
+    return texts + _domain_chunks(db_path, patient_id, doc['session_date'], template_type)
 
 
 def _plan_context_chunks(db_path: str, patient_id: str) -> list[str]:
@@ -112,34 +152,44 @@ def _plan_context_chunks(db_path: str, patient_id: str) -> list[str]:
     (PLAN.md O4.2, T2 5-ו / 5-ז) — only when that answer has results of its own —
     so a question like "were the goals met?" sees the goals tables next to the sessions.
     """
-    header = [
-        _dated_chunk(c.section, c.session_date, c.text_deidentified)
-        for c in db.fetch_document_sections(db_path, patient_id, "treatment_plan")
-        if c.text_deidentified
-    ]
     goals = [
         _dated_chunk('יעדי טיפול', g.session_date, g.goals_text_deidentified)
         for g in db.fetch_treatment_goals_in_range(db_path, patient_id, "0000-01-01", "9999-12-31")
         if g.goals_text_deidentified
     ]
-    return header + goals
+    return _plan_header_chunks(db_path, patient_id) + goals
+
+
+def _plan_header_chunks(db_path: str, patient_id: str) -> list[str]:
+    """Treatment-plan header fields (מטרת על, הערות, …) as dated chunks."""
+    return [
+        _dated_chunk(c.section, c.session_date, c.text_deidentified)
+        for c in db.fetch_document_sections(db_path, patient_id, "treatment_plan")
+        if c.text_deidentified
+    ]
 
 
 def _fetch_family_a(db_path: str, params: QueryParams) -> RetrievalResult | str:
     """Fetch from document_sections, applying date resolution per Step 6."""
-    # date resolution: date_latest=true OR (date_from is None and date_latest=False)
-    # → treat as date_latest=True → fetch all sections of the latest document
-    if params.session_limit is not None or params.date_from is None:
-        doc = db.fetch_latest_family_a_doc(db_path, params.patient_id, params.template_type)
-        if doc:
-            texts = [
-                _dated_chunk(section, doc['session_date'], text)
-                for section, text in doc['sections'].items()
-                if text
-            ]
-            texts += _domain_chunks(db_path, params.patient_id, doc['session_date'])
-        else:
-            texts = []
+    # date resolution: "first" → the earliest document (F4-2); a count, or no date_from
+    # → the latest document. Both inside the optional date range (F4-3).
+    if (
+        params.session_order == 'first'
+        or params.session_limit is not None
+        or params.date_from is None
+    ):
+        fetch_doc = (
+            db.fetch_earliest_family_a_doc
+            if params.session_order == 'first'
+            else db.fetch_latest_family_a_doc
+        )
+        doc = fetch_doc(
+            db_path, params.patient_id, params.template_type, params.date_from, params.date_to
+        )
+        texts = (
+            _family_a_doc_chunks(db_path, params.patient_id, params.template_type, doc)
+            if doc else []
+        )
     else:
         chunks = db.fetch_document_sections(
             db_path,
@@ -149,12 +199,14 @@ def _fetch_family_a(db_path: str, params: QueryParams) -> RetrievalResult | str:
             params.date_to,
         )
         texts = [
-            _dated_chunk(c.section, c.session_date, c.text_deidentified)
+            _dated_chunk(
+                _family_a_label(params.template_type, c.section), c.session_date, c.text_deidentified
+            )
             for c in chunks
             if c.text_deidentified
         ]
         for doc_date in sorted({c.session_date for c in chunks}):
-            texts += _domain_chunks(db_path, params.patient_id, doc_date)
+            texts += _domain_chunks(db_path, params.patient_id, doc_date, params.template_type)
 
     if not texts:
         return NO_RESULTS_MESSAGE
@@ -171,8 +223,14 @@ def _fetch_family_a(db_path: str, params: QueryParams) -> RetrievalResult | str:
 def _fetch_treatment_sessions(db_path: str, params: QueryParams) -> RetrievalResult | str:
     """Fetch from treatment_sessions with optional date filter or session limit."""
     if params.session_limit is not None:
-        sessions = db.fetch_latest_n_treatment_sessions(
-            db_path, params.patient_id, params.session_limit
+        # "first N" / "last N", inside the optional date range (F4-1, F4-3)
+        fetch_n = (
+            db.fetch_first_n_treatment_sessions
+            if params.session_order == 'first'
+            else db.fetch_latest_n_treatment_sessions
+        )
+        sessions = fetch_n(
+            db_path, params.patient_id, params.session_limit, params.date_from, params.date_to
         )
     else:
         sessions = db.fetch_treatment_sessions(
@@ -282,6 +340,105 @@ def _fetch_compare(db_path: str, params: QueryParams) -> RetrievalResult | str:
     )
 
 
+def _answer_age(db_path: str, params: QueryParams, today: date | None = None) -> str:
+    """F1: the age answer, computed in code from patient_metadata.date_of_birth.
+
+    Returned as a str, so the workflow shows it as-is — no LLM call, the DOB never leaves
+    the machine.
+    """
+    metadata = db.get_patient_metadata(db_path, params.patient_id)
+    logger.info("age_sqlite: patient=%s has_dob=%s", params.patient_id,
+                bool(metadata.get('date_of_birth')))
+    return age_answer(metadata.get('date_of_birth'), today or date.today())
+
+
+def _goal_periods(goals: list, sessions: list) -> list[tuple]:
+    """Split sessions into goals periods (F2-2): (goals_record, next_goals_date | None, sessions).
+
+    Period i runs from goals i's date up to (not including) goals i+1's date. Sessions dated
+    before the first goals record belong to the first period.
+    """
+    periods = []
+    for i, goal in enumerate(goals):
+        start = goal.session_date if i > 0 else None
+        end = goals[i + 1].session_date if i + 1 < len(goals) else None
+        own = [
+            s for s in sessions
+            if (start is None or s.session_date >= start)
+            and (end is None or s.session_date < end)
+        ]
+        periods.append((goal, end, own))
+    return periods
+
+
+def _fetch_goals_progress(db_path: str, params: QueryParams) -> RetrievalResult | str:
+    """F2: plan header, then per goals period — the goals record and that period's sessions.
+
+    No goals → NO_GOALS_MESSAGE; no session to assess against → NO_GOAL_SESSIONS_MESSAGE
+    (both without an LLM call). A date range keeps only periods with sessions in the range.
+    """
+    goals = [
+        g for g in db.fetch_treatment_goals_in_range(
+            db_path, params.patient_id, "0000-01-01", "9999-12-31")
+        if g.goals_text_deidentified
+    ]
+    if not goals:
+        return NO_GOALS_MESSAGE
+
+    sessions = [
+        s for s in db.fetch_treatment_sessions(
+            db_path, params.patient_id, params.date_from, params.date_to)
+        if s.session_text_deidentified
+    ]
+    periods = _goal_periods(goals, sessions)
+    if not sessions:
+        return NO_GOAL_SESSIONS_MESSAGE
+    if params.date_from is not None or params.date_to is not None:
+        periods = [p for p in periods if p[2]]
+
+    texts = _plan_header_chunks(db_path, params.patient_id)
+    for n, (goal, end, own) in enumerate(periods, 1):
+        until = f"עד היעדים הבאים ({end})" if end else "ועד היום"
+        texts.append(f"=== תקופה {n}: יעדים מתאריך {goal.session_date} {until} ===")
+        texts.append(_dated_chunk('יעדי טיפול', goal.session_date, goal.goals_text_deidentified))
+        texts += [_dated_chunk('טיפול', s.session_date, s.session_text_deidentified) for s in own]
+
+    logger.info(
+        "goals_sqlite: %d period(s), %d session(s) for patient=%s",
+        len(periods), len(sessions), params.patient_id,
+    )
+    return RetrievalResult(chunks=texts, source_table='treatment_goals', count=len(texts))
+
+
+def _fetch_compare_documents(db_path: str, params: QueryParams) -> RetrievalResult | str:
+    """F3: the latest diagnosis and the latest clinic_visit_summary, earlier document first.
+
+    A missing document or a same-date pair → a fixed Hebrew message, no LLM (F3-3).
+    """
+    docs = {
+        template_type: db.fetch_latest_family_a_doc(db_path, params.patient_id, template_type)
+        for template_type in ('diagnosis', 'clinic_visit_summary')
+    }
+    missing = [TYPE_LABELS[t] for t, doc in docs.items() if doc is None]
+    if missing:
+        return MISSING_DOCUMENT_FOR_COMPARE.format(document=" ו".join(missing))
+    if docs['diagnosis']['session_date'] == docs['clinic_visit_summary']['session_date']:
+        return SAME_DATE_DOCUMENTS_MESSAGE.format(date=docs['diagnosis']['session_date'])
+
+    texts = []
+    ordered = sorted(docs.items(), key=lambda item: item[1]['session_date'])
+    for n, (template_type, doc) in enumerate(ordered, 1):
+        texts.append(f"=== מסמך {n}: {TYPE_LABELS[template_type]} מתאריך {doc['session_date']} ===")
+        texts += _family_a_doc_chunks(db_path, params.patient_id, template_type, doc)
+
+    logger.info(
+        "compare_documents_sqlite: diagnosis=%s summary=%s, %d chunk(s) for patient=%s",
+        docs['diagnosis']['session_date'], docs['clinic_visit_summary']['session_date'],
+        len(texts), params.patient_id,
+    )
+    return RetrievalResult(chunks=texts, source_table='compare_documents', count=len(texts))
+
+
 # ---------------------------------------------------------------------------
 # Pinecone retrieval (shared helper)
 # ---------------------------------------------------------------------------
@@ -315,14 +472,23 @@ def _pinecone_retrieve(
     date_from = params.date_from
     date_to = params.date_to
     if params.session_limit is not None:
-        all_dates = db.get_treatment_session_dates(db_path, params.patient_id)
-        recent = all_dates[: params.session_limit]
+        # newest first; keep only dates inside the optional range (F4-3)
+        all_dates = [
+            d for d in db.get_treatment_session_dates(db_path, params.patient_id)
+            if (params.date_from is None or d >= params.date_from)
+            and (params.date_to is None or d <= params.date_to)
+        ]
+        if params.session_order == 'first':
+            recent = all_dates[-params.session_limit:] if params.session_limit > 0 else []
+        else:
+            recent = all_dates[: params.session_limit]
         if recent:
             date_from = min(recent)
             date_to = max(recent)
             logger.info(
-                "session_limit=%d resolved to date_from=%s date_to=%s for patient=%s",
+                "session_limit=%d (%s) resolved to date_from=%s date_to=%s for patient=%s",
                 params.session_limit,
+                params.session_order,
                 date_from,
                 date_to,
                 params.patient_id,

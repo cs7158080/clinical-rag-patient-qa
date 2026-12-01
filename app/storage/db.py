@@ -559,24 +559,35 @@ def fetch_treatment_sessions(
     ]
 
 
-def fetch_latest_n_treatment_sessions(
+def _fetch_n_treatment_sessions(
     db_path: str,
     patient_id: str,
     limit: int,
+    newest: bool,
+    date_from: Optional[str],
+    date_to: Optional[str],
 ) -> list[TreatmentSessionChunk]:
-    """Fetch the N most recent treatment sessions, returned oldest-first."""
+    """N newest (newest=True) or N earliest sessions inside the optional range, oldest-first."""
+    query = """
+        SELECT patient_id, session_date, session_text_deidentified,
+               pinecone_id, source_file_path
+        FROM treatment_sessions
+        WHERE patient_id = ?
+    """
+    params: list = [patient_id]
+    if date_from is not None:
+        query += " AND session_date >= ?"
+        params.append(date_from)
+    if date_to is not None:
+        query += " AND session_date <= ?"
+        params.append(date_to)
+    query += f" ORDER BY session_date {'DESC' if newest else 'ASC'} LIMIT ?"
+    params.append(limit)
+
     with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT patient_id, session_date, session_text_deidentified,
-                   pinecone_id, source_file_path
-            FROM treatment_sessions
-            WHERE patient_id = ?
-            ORDER BY session_date DESC
-            LIMIT ?
-            """,
-            (patient_id, limit),
-        ).fetchall()
+        rows = conn.execute(query, params).fetchall()
+    if newest:
+        rows = list(reversed(rows))
     return [
         TreatmentSessionChunk(
             patient_id=r[0],
@@ -585,8 +596,30 @@ def fetch_latest_n_treatment_sessions(
             pinecone_id=r[3],
             source_file_path=r[4],
         )
-        for r in reversed(rows)
+        for r in rows
     ]
+
+
+def fetch_latest_n_treatment_sessions(
+    db_path: str,
+    patient_id: str,
+    limit: int,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> list[TreatmentSessionChunk]:
+    """Fetch the N most recent treatment sessions (inside the optional range), oldest-first."""
+    return _fetch_n_treatment_sessions(db_path, patient_id, limit, True, date_from, date_to)
+
+
+def fetch_first_n_treatment_sessions(
+    db_path: str,
+    patient_id: str,
+    limit: int,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> list[TreatmentSessionChunk]:
+    """Fetch the N earliest treatment sessions (inside the optional range), oldest-first (F4)."""
+    return _fetch_n_treatment_sessions(db_path, patient_id, limit, False, date_from, date_to)
 
 
 def fetch_treatment_sessions_before(
@@ -797,37 +830,73 @@ def get_max_session_date(db_path: str, patient_id: str) -> Optional[str]:
     return row[0] if row and row[0] is not None else None
 
 
-def fetch_latest_family_a_doc(
-    db_path: str, patient_id: str, template_type: str
+def _fetch_family_a_doc_at_edge(
+    db_path: str,
+    patient_id: str,
+    template_type: str,
+    latest: bool,
+    date_from: Optional[str],
+    date_to: Optional[str],
 ) -> dict | None:
-    """Return the most recent document of template_type with its sections and origin.
+    """The latest (MAX date) or earliest (MIN date) document of template_type in the optional range."""
+    query = f"""
+        SELECT {'MAX' if latest else 'MIN'}(session_date) FROM document_sections
+        WHERE patient_id = ? AND template_type = ?
+    """
+    params: list = [patient_id, template_type]
+    if date_from is not None:
+        query += " AND session_date >= ?"
+        params.append(date_from)
+    if date_to is not None:
+        query += " AND session_date <= ?"
+        params.append(date_to)
+
+    with sqlite3.connect(db_path) as conn:
+        edge_row = conn.execute(query, params).fetchone()
+
+    if edge_row is None or edge_row[0] is None:
+        return None
+
+    edge_date = edge_row[0]
+    rows = fetch_document_sections(db_path, patient_id, template_type, edge_date, edge_date)
+    if not rows:
+        return None
+    return {
+        "session_date": edge_date,
+        "source_file_path": rows[0].source_file_path,
+        "sections": {row.section: row.text_deidentified for row in rows},
+    }
+
+
+def fetch_latest_family_a_doc(
+    db_path: str,
+    patient_id: str,
+    template_type: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> dict | None:
+    """Return the most recent document of template_type (inside the optional range).
 
     Returns
     -------
     {'session_date': str, 'source_file_path': str | None, 'sections': {section: text}}
     or None if no rows exist for this patient + template_type.
     """
-    with sqlite3.connect(db_path) as conn:
-        max_date_row = conn.execute(
-            """
-            SELECT MAX(session_date) FROM document_sections
-            WHERE patient_id = ? AND template_type = ?
-            """,
-            (patient_id, template_type),
-        ).fetchone()
+    return _fetch_family_a_doc_at_edge(db_path, patient_id, template_type, True, date_from, date_to)
 
-    if max_date_row is None or max_date_row[0] is None:
-        return None
 
-    max_date = max_date_row[0]
-    rows = fetch_document_sections(db_path, patient_id, template_type, max_date, max_date)
-    if not rows:
-        return None
-    return {
-        "session_date": max_date,
-        "source_file_path": rows[0].source_file_path,
-        "sections": {row.section: row.text_deidentified for row in rows},
-    }
+def fetch_earliest_family_a_doc(
+    db_path: str,
+    patient_id: str,
+    template_type: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> dict | None:
+    """Return the earliest document of template_type (inside the optional range) — F4.
+
+    Same shape as fetch_latest_family_a_doc.
+    """
+    return _fetch_family_a_doc_at_edge(db_path, patient_id, template_type, False, date_from, date_to)
 
 
 def fetch_domain_findings_for_date(
