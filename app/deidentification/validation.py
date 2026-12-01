@@ -25,6 +25,7 @@ from .patterns import (
     EMAIL_REGEX,
     NATIONAL_ID_REGEX,
     PHONE_REGEX,
+    TOKEN_REGEX,
     is_matchable_value,
     kept_entity_spans,
     value_regex,
@@ -152,7 +153,7 @@ def _ner_rescan(text: str) -> "tuple[bool, list[dict]]":
 # Main gate
 # ---------------------------------------------------------------------------
 
-_TOKEN_SCRUB = re.compile(r"(?:PERSON|INST|ID|PHONE|EMAIL)_[0-9a-f]{64}")
+_TOKEN_SCRUB = re.compile(TOKEN_REGEX)
 
 
 def validate_deidentified(

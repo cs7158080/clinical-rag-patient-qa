@@ -15,6 +15,11 @@ NATIONAL_ID_REGEX = r"\b\d{9}\b|\b\d{8}-\d\b|\b\d{8}\b"
 
 EMAIL_REGEX = r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
 
+# A de-identification token: TYPE_<64 lowercase hex>. Pass 1 masks tokens
+# before its regex steps and Pass 2 scrubs them before its checks — the hex
+# content otherwise contains digit runs that PHONE / ID regexes match (K5).
+TOKEN_REGEX = r"(?:PERSON|INST|ID|PHONE|EMAIL)_[0-9a-f]{64}"
+
 # ---------------------------------------------------------------------------
 # Whole-word matching of re-id map values (T3, 23b-2)
 # ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ from .patterns import (  # noqa: F401 (re-export)
     EMAIL_REGEX,
     NATIONAL_ID_REGEX,
     PHONE_REGEX,
+    TOKEN_REGEX,
     is_matchable_value,
     kept_entity_spans,
     value_regex,
@@ -134,26 +135,46 @@ def deidentify_text(
 
     # ------------------------------------------------------------------
     # Step 3 — regex-based PII replacement
+    # Tokens are masked first (K5): their 64-hex content holds digit runs the
+    # phone / ID regexes would match, splicing a new token inside a token.
+    # Each token becomes one private-use character (not a word char, not a
+    # digit); tokens minted here are masked too, then all are restored.
     # ------------------------------------------------------------------
-    # National ID (9-digit sequences)
-    def _replace_national_id(match: re.Match) -> str:
-        return add_entity(reid_map, "ID", match.group(0))
+    text, tokens = _mask_tokens(text)
 
-    text = re.sub(NATIONAL_ID_REGEX, _replace_national_id, text)
+    def _replacer(entity_type: str):
+        def _replace(match: re.Match) -> str:
+            tokens.append(add_entity(reid_map, entity_type, match.group(0)))
+            return chr(_MASK_BASE + len(tokens) - 1)
+        return _replace
 
-    # Phone numbers
-    def _replace_phone(match: re.Match) -> str:
-        return add_entity(reid_map, "PHONE", match.group(0))
+    text = re.sub(NATIONAL_ID_REGEX, _replacer("ID"), text)
+    text = re.sub(PHONE_REGEX, _replacer("PHONE"), text)
+    text = re.sub(EMAIL_REGEX, _replacer("EMAIL"), text)
 
-    text = re.sub(PHONE_REGEX, _replace_phone, text)
+    return _unmask_tokens(text, tokens)
 
-    # Email addresses
-    def _replace_email(match: re.Match) -> str:
-        return add_entity(reid_map, "EMAIL", match.group(0))
 
-    text = re.sub(EMAIL_REGEX, _replace_email, text)
+# Supplementary Private Use Area-A: one character per masked token.
+_MASK_BASE = 0xF0000
+_MASK_CHARS = re.compile("[\U000F0000-\U000FFFFD]")
+_TOKEN_RE = re.compile(TOKEN_REGEX)
 
-    return text
+
+def _mask_tokens(text: str) -> "tuple[str, list[str]]":
+    """Replace every token by one mask character; return (text, tokens)."""
+    text = _MASK_CHARS.sub("", text)    # never in real documents; keeps masks unambiguous
+    tokens: "list[str]" = []
+
+    def _mask(match: re.Match) -> str:
+        tokens.append(match.group(0))
+        return chr(_MASK_BASE + len(tokens) - 1)
+
+    return _TOKEN_RE.sub(_mask, text), tokens
+
+
+def _unmask_tokens(text: str, tokens: "list[str]") -> str:
+    return _MASK_CHARS.sub(lambda m: tokens[ord(m.group(0)) - _MASK_BASE], text)
 
 
 def sweep_reid_values(

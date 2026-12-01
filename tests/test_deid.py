@@ -325,3 +325,36 @@ def test_reidentify_text_multiple_tokens():
     assert institution in result
     assert name_token not in result
     assert inst_token not in result
+
+
+# ---------------------------------------------------------------------------
+# K5 — Pass 1 regexes never match inside a token
+# ---------------------------------------------------------------------------
+
+def test_phone_regex_never_corrupts_existing_token(monkeypatch):
+    """A token whose hex holds a phone-like digit run (0171745735) must survive
+    the Pass 1 phone / ID / email steps unchanged and re-identify exactly."""
+    from app.deidentification import reid_map as reid_module
+
+    real_token_hex = reid_module.secrets.token_hex
+    first = ["f0171745735e07a1eaec85ff997f1044ddaacae226ddfefdb6bc27bd2c6c70b1"]
+    monkeypatch.setattr(reid_module.secrets, "token_hex",
+                        lambda n: first.pop() if first else real_token_hex(n))
+    reid_map: dict = {}
+    token = add_entity(reid_map, "PERSON", "לוי")
+    text = f"דיברתי עם {token}, טלפון 052-1234567 ות.ז. 123456789"
+
+    out = deidentify_text(text, "כהן יוסי", ["כהן יוסי"], reid_map, "x.docx")
+
+    assert token in out
+    assert "0171745735" not in reid_map.values()
+    assert reidentify_text(reid_map, out) == "דיברתי עם לוי, טלפון 052-1234567 ות.ז. 123456789"
+
+
+def test_token_masking_is_lossless_with_many_tokens():
+    reid_map: dict = {}
+    tokens = [add_entity(reid_map, "PERSON", f"שם{i}") for i in range(50)]
+    text = " ".join(tokens) + " 03-1234567"
+    out = deidentify_text(text, "כהן יוסי", ["כהן יוסי"], reid_map, "x.docx")
+    assert out.split()[:50] == tokens
+    assert "03-1234567" not in out
