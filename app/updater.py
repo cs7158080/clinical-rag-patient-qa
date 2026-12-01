@@ -45,6 +45,7 @@ MAX_BACKUPS = 3
 REQUIRED = ("VERSION", "setup.bat", "update.bat", "pyproject.toml", "uv.lock", "app/desktop.py")
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 7860  # app.main.SERVER_PORT (not imported: app.main pulls in gradio)
+NO_DIALOG_ENV = "CLINICALQA_NO_DIALOG"  # test hook: print the result instead of a message box
 
 NOTIFY_MESSAGES = {
     "ok": "העדכון הושלם בהצלחה. אפשר לפתוח את המערכת.",
@@ -325,10 +326,12 @@ def cmd_rollback(auto: bool, install_dir: str = ROOT_DIR) -> int:
 
 
 def cmd_notify(kind: str) -> int:
+    message = NOTIFY_MESSAGES.get(kind, NOTIFY_MESSAGES["failed"])
+    if os.environ.get(NO_DIALOG_ENV):  # dry runs: no message box
+        print(f"{NO_DIALOG_ENV} set - result box not shown ({kind})")
+        return 0
     from app.desktop import MB_ICONERROR, MB_ICONINFORMATION, show_message
-    ok = kind in ("ok", "rollback_ok")
-    show_message(NOTIFY_MESSAGES.get(kind, NOTIFY_MESSAGES["failed"]),
-                 MB_ICONINFORMATION if ok else MB_ICONERROR)
+    show_message(message, MB_ICONINFORMATION if kind in ("ok", "rollback_ok") else MB_ICONERROR)
     return 0
 
 

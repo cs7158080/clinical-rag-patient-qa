@@ -104,6 +104,8 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
    `logs/` and `models/` are kept — `models/` is replaced only if the ZIP has it), lists new
    `config.yaml` keys (code defaults apply), then runs `setup.bat /quiet`. If setup fails, the
    previous code and `data/` are restored automatically.
+   **Install older than this mechanism** (no `update.bat` / `app\updater.py` yet): copy those two
+   files from the ZIP into `C:\ClinicalQA` first, then drag the ZIP onto `update.bat` as above.
 3. **Roll back** by hand: `update.bat /rollback` restores the code from the last backup (not
    `data/` — its pre-update copy stays in the backup folder).
 

@@ -124,6 +124,10 @@ def build_register_script(root_dir: str, time_hhmm: str) -> str:
         f"-Argument '-m app.reminder' -WorkingDirectory {_ps_quote(root_dir)}",
         f"$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek {','.join(DAYS)} "
         f"-At {_ps_quote(time_hhmm)}",
+        # -At stores the start in UTC ("…Z"), which drifts an hour with daylight saving;
+        # a zone-less local boundary keeps the reminder at the same wall-clock time.
+        f"$trigger.StartBoundary = [DateTime]::Today.Add([TimeSpan]{_ps_quote(time_hhmm)})"
+        ".ToString('s')",
         "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
         "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)",
