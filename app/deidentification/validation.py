@@ -23,6 +23,7 @@ from .patterns import (
     NATIONAL_ID_REGEX,
     PHONE_REGEX,
     is_matchable_value,
+    kept_entity_spans,
     value_regex,
 )
 
@@ -128,25 +129,11 @@ def _check_ner_rescan(text: str) -> bool:
         # Conservative: if NER fails we cannot confirm safety — treat as failure
         return False
 
-    for entity in entities:
-        entity_text = entity.get("text", "")
-
-        # Already de-identified in Pass 1 — a token here is expected and fine.
+    # Same guards as Pass 1 (shared `kept_entity_spans`), so the validator is
+    # never stricter than the sanitizer. Tokens are already masked by the caller.
+    for entity in kept_entity_spans(text, entities):
+        entity_text = entity["text"]
         if _TOKEN_PATTERN.match(entity_text):
-            continue
-
-        # Apply the SAME guards Pass 1 uses before it treats a span as a real
-        # entity (deid.deidentify_text): skip subword-fragment noise (too short
-        # or no Hebrew letter) and prefix-attached spans. Without this the
-        # validator is stricter than the sanitizer and blocks on spans Pass 1
-        # legitimately declined to replace.
-        start = entity.get("start", 0)
-        end = entity.get("end", 0)
-        if len(entity_text.strip()) < 2 or not re.search(r"[֐-׿]", entity_text):
-            continue
-        if (start > 0 and text[start - 1].isalpha()) or (
-            end < len(text) and text[end].isalpha()
-        ):
             continue
 
         label = entity.get("label", "?")

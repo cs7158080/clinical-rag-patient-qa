@@ -26,6 +26,7 @@ from .patterns import (  # noqa: F401 (re-export)
     NATIONAL_ID_REGEX,
     PHONE_REGEX,
     is_matchable_value,
+    kept_entity_spans,
     value_regex,
 )
 
@@ -84,30 +85,14 @@ def deidentify_text(
             )
             entities = []
 
-        # Sort by start offset descending so replacements don't shift offsets
-        entities_sorted = sorted(entities, key=lambda e: e["start"], reverse=True)
-
-        for entity in entities_sorted:
+        # Guards (word-aligned, acronym, never-replace list, line-break split)
+        # shared with the Pass 2 re-scan. Replace from the end so earlier
+        # offsets stay valid.
+        for entity in reversed(kept_entity_spans(text, entities)):
             entity_text = entity["text"]
             entity_label = entity["label"]
-
             start = entity["start"]
             end = entity["end"]
-
-            # Guard against model noise: a real Hebrew name has at least two
-            # characters and at least one Hebrew letter, and is word-aligned —
-            # subword fragments (e.g. "רה" inside "ואמרה") mangle regular
-            # words when their span is replaced.
-            if (
-                len(entity_text.strip()) < 2
-                or not re.search(r"[֐-׿]", entity_text)
-            ):
-                continue
-            if (start > 0 and text[start - 1].isalpha()) or (
-                end < len(text) and text[end].isalpha()
-            ):
-                continue
-
 
             if entity_label == "PER":
                 token = add_entity(reid_map, "PERSON", entity_text)
@@ -124,7 +109,7 @@ def deidentify_text(
             else:
                 continue
 
-            # Replace the specific span (offset-based, since we sorted descending)
+            # Replace the specific span (offset-based, last span first)
             text = text[:start] + token + text[end:]
 
     # ------------------------------------------------------------------
