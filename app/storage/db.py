@@ -971,3 +971,23 @@ def get_patient_files(db_path: str, patient_id: str) -> list[str]:
             (patient_id, patient_id, patient_id),
         ).fetchall()
     return [r[0] for r in rows]
+
+
+def fetch_family_a_types_by_date(db_path: str, patient_id: str) -> dict[str, str]:
+    """{session_date: template_type} for the patient's Family A documents (F3-5).
+
+    A date shared by a diagnosis and a clinic_visit_summary is left out — its
+    domain_findings rows cannot be attributed to one of them.
+    """
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT session_date, MIN(template_type)
+            FROM document_sections
+            WHERE patient_id = ? AND template_type IN ('diagnosis', 'clinic_visit_summary')
+            GROUP BY session_date
+            HAVING COUNT(DISTINCT template_type) = 1
+            """,
+            (patient_id,),
+        ).fetchall()
+    return {r[0]: r[1] for r in rows}

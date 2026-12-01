@@ -267,8 +267,15 @@ def _fetch_domain(
         findings = db.fetch_domain_finding(db_path, params.patient_id, params.topic)
 
     if findings:
+        # F3-5: domain_findings has no type column — the type comes from the Family A
+        # document of the same date (a same-date diagnosis + summary stays unlabelled).
+        types_by_date = db.fetch_family_a_types_by_date(db_path, params.patient_id)
         texts = [
-            _dated_chunk(f.domain_name, f.session_date, f.domain_text_deidentified)
+            _dated_chunk(
+                _family_a_label(types_by_date.get(f.session_date), f.domain_name),
+                f.session_date,
+                f.domain_text_deidentified,
+            )
             for f in findings
             if f.domain_text_deidentified
         ]

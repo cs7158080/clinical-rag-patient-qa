@@ -353,3 +353,49 @@ def test_extractor_reads_session_order(monkeypatch, raw, expected):
         extraction_model="m", temperature_extraction=0))
     params = extractor.extract_query_params("מה עשינו בפגישה הראשונה?", _PID, config)
     assert params.session_order == expected and params.session_limit == 1
+
+
+# ---------------------------------------------------------------------------
+# Review fixes
+# ---------------------------------------------------------------------------
+
+def test_check_domain_chunks_carry_document_type(db_path):                # F3-5
+    _section(db_path, "diagnosis", "2024-01-01", "סיכום_והמלצות", "א")
+    _section(db_path, "clinic_visit_summary", "2025-01-01", "סיכום_והמלצות", "ב")
+    _domain(db_path, "2024-01-01", "תחביר", "משפטים קצרים")
+    _domain(db_path, "2025-01-01", "תחביר", "משפטים מורכבים")
+    result = retrieval._fetch_domain(
+        db_path, QueryParams(_PID, "check_domain", topic="תחביר"), None, None)
+    assert result.chunks == [
+        "[אבחון — תחביר מתאריך 2024-01-01]\nמשפטים קצרים",
+        "[סיכום טיפול — תחביר מתאריך 2025-01-01]\nמשפטים מורכבים",
+    ]
+
+
+def test_age_counts_month_on_last_day_of_shorter_month():
+    assert format_age(date(2026, 1, 31), date(2026, 2, 28)).startswith("הילד בן חודש ")
+
+
+def _extract(monkeypatch, count, order):
+    payload = ('{"date_from": null, "date_to": null, '
+               f'"session_count": {count}, "session_order": "{order}", '
+               '"template_type": "treatment_plan", "topic": null, "intent": "find_specific"}')
+    client = MagicMock()
+    client.messages.create.return_value = SimpleNamespace(content=[SimpleNamespace(text=payload)])
+    monkeypatch.setattr(extractor, "Anthropic", lambda api_key: client)
+    config = SimpleNamespace(anthropic_api_key="k", anthropic=SimpleNamespace(
+        extraction_model="m", temperature_extraction=0))
+    return extractor.extract_query_params("שאלה", _PID, config)
+
+
+def test_first_without_count_defaults_to_one(monkeypatch):
+    assert _extract(monkeypatch, "null", "first").session_limit == 1
+
+
+@pytest.mark.parametrize("count", ["0", "-1"])
+def test_non_positive_count_is_ignored(monkeypatch, count):
+    assert _extract(monkeypatch, count, "recent").session_limit is None
+
+
+def test_extraction_prompt_keeps_goal_listing_out_of_goals_progress():
+    assert '"מה היעדים בתוכנית?"' in format_extraction_prompt("2026-12-01")

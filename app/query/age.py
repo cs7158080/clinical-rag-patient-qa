@@ -5,6 +5,7 @@ The date of birth is read from patient_metadata (ISO, written at ingestion) and 
 leaves the machine.
 """
 
+import calendar
 from datetime import date
 from typing import Optional
 
@@ -15,7 +16,8 @@ from app.prompts.qa import NO_DATE_OF_BIRTH_MESSAGE
 def age_in_months(date_of_birth: date, today: date) -> int:
     """Whole months between date_of_birth and today (a month counts once its day is reached)."""
     months = (today.year - date_of_birth.year) * 12 + (today.month - date_of_birth.month)
-    if today.day < date_of_birth.day:
+    month_end = calendar.monthrange(today.year, today.month)[1]
+    if today.day < date_of_birth.day and today.day < month_end:
         months -= 1
     return months
 

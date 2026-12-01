@@ -28,10 +28,11 @@ Intent definitions:
 - find_specific: searching for specific information
 - check_domain: the question concerns one of the fixed clinical domains listed below
 - compare_progress: comparing progress before/after, or progress over time in general
-- goals_progress: the question asks about the treatment goals themselves — whether they were
-  met, how the child is progressing toward the goals, which goals were achieved
-  (words such as "יעדים", "מטרות", "היעדים שהוצבו"). Takes precedence over compare_progress
-  and check_domain whenever goals are mentioned.
+- goals_progress: the question asks about PROGRESS toward the treatment goals — whether they
+  were met, how the child is progressing toward the goals, which goals were achieved
+  (words such as "יעדים", "מטרות", "היעדים שהוצבו" together with progress / achievement).
+  Takes precedence over compare_progress and check_domain in that case. A question that only
+  asks WHAT the goals are ("מה היעדים בתוכנית?", "מה מטרת הטיפול?") is find_specific.
 - compare_documents: the question asks to compare a diagnosis ("אבחון") with a treatment
   summary ("סיכום טיפול", "בקשה להמשך טיפול", "סיכום ביניים") — both documents are named or
   clearly meant. Set template_type="diagnosis".
@@ -75,7 +76,8 @@ session_count: integer when asking about a number of sessions or documents count
 end or from the start — 1 for "the last session" or "the first session", 3 for "last 3
 sessions" or "first 3 sessions". null otherwise.
 session_order: "first" when the question counts from the start ("הראשונה", "הראשונות",
-"הראשון", "הכי מוקדם", "בהתחלה"); "recent" otherwise.
+"הראשון", "הכי מוקדם", "בהתחלה"); "recent" otherwise. With "first", always set
+session_count (1 when singular, 3 when plural without a number).
 A date range and session_count may appear together ("3 הפגישות האחרונות ב-2025").
 Return only valid JSON without markdown."""
 

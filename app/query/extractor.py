@@ -64,6 +64,12 @@ def extract_query_params(
         try:
             data = json.loads(raw)
             raw_count = data.get("session_count")
+            session_order = "first" if data.get("session_order") == "first" else "recent"
+            session_limit = int(raw_count) if raw_count else None
+            if session_limit is not None and session_limit < 1:
+                session_limit = None
+            if session_order == "first" and session_limit is None:
+                session_limit = 1      # "first" always counts from the start (F4)
             params = QueryParams(
                 patient_id=patient_id,
                 date_from=data.get("date_from") or None,
@@ -71,8 +77,8 @@ def extract_query_params(
                 template_type=data.get("template_type") or None,
                 topic=data.get("topic") or None,
                 intent=data.get("intent", "find_specific"),
-                session_limit=int(raw_count) if raw_count else None,
-                session_order="first" if data.get("session_order") == "first" else "recent",
+                session_limit=session_limit,
+                session_order=session_order,
             )
             logger.info(
                 "Extracted params: intent=%s template=%s topic=%s date_from=%s date_to=%s "
