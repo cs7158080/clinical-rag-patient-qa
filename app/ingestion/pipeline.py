@@ -375,16 +375,18 @@ class IngestionWorkflow(Workflow):
             _joined_text_fields(deid_data), self._reid_map, skip_values
         )
         # N1: names the Pass 2 re-scan finds are added and replaced in every
-        # field (not a block); Pass 2 then runs again and only a second failure
-        # blocks the file. A span that occurs in no single field (it crossed a
-        # field join or a masked token) cannot be replaced: it is not added,
-        # so it never pollutes the map — the second validation blocks.
+        # field — not a block (as measured: one re-scan, finds added). Pass 2
+        # then re-runs its regex and known-value checks without another NER
+        # pass. A span that occurs in no single field (it crossed a field join
+        # or a masked token) cannot be replaced: it is not added to the map,
+        # and the file is blocked.
         texts = _all_text_values(deid_data)
         replaceable = [
             e for e in validation_result.found
             if any(value_regex(e["text"]).search(t) for t in texts)
         ]
-        if validation_result.found:
+        # An unreplaceable find keeps the ner_rescan failure → blocked below.
+        if validation_result.found and len(replaceable) == len(validation_result.found):
             for entity in replaceable:
                 add_entity(
                     self._reid_map, "PERSON" if entity["label"] == "PER" else "INST",
@@ -399,7 +401,7 @@ class IngestionWorkflow(Workflow):
                 deid_data, lambda t: sweep_reid_values(t, self._reid_map, rescan_skip)
             )
             validation_result = validate_deidentified(
-                _joined_text_fields(deid_data), self._reid_map, rescan_skip
+                _joined_text_fields(deid_data), self._reid_map, rescan_skip, ner_rescan=False
             )
 
         if not validation_result.passed:

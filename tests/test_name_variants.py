@@ -91,9 +91,9 @@ def _run_dry(tmp_path, monkeypatch, reid_map, header, body="ילד בן שש."):
     seen = {}
     real_validate = pipeline.validate_deidentified
 
-    def _capture(text, rmap, skip_values=frozenset()):
+    def _capture(text, rmap, skip_values=frozenset(), ner_rescan=True):
         seen["text"] = text
-        return real_validate(text, rmap, skip_values)
+        return real_validate(text, rmap, skip_values, ner_rescan)
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
     monkeypatch.setattr(pipeline, "validate_deidentified", _capture)

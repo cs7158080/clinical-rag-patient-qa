@@ -24,9 +24,9 @@ def _run(tmp_path, monkeypatch, rescan):
     seen = []
     real_validate = pipeline.validate_deidentified
 
-    def _capture(text, rmap, skip_values=frozenset()):
+    def _capture(text, rmap, skip_values=frozenset(), ner_rescan=True):
         seen.append(text)
-        return real_validate(text, rmap, skip_values)
+        return real_validate(text, rmap, skip_values, ner_rescan)
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
     monkeypatch.setattr(pipeline, "validate_deidentified", _capture)
@@ -56,13 +56,27 @@ def test_rescan_find_is_added_and_replaced_everywhere(tmp_path, monkeypatch):
     assert "רינה גולד" in reid_map.values()
 
 
-def test_second_rescan_failure_blocks(tmp_path, monkeypatch):
-    def always_dirty(text):
-        return False, [{"text": "צביה", "label": "PER", "start": 0, "end": 4}]
+def test_no_second_ner_pass_after_replace(tmp_path, monkeypatch):
+    """N1: one re-scan; after its finds are replaced NER does not run again —
+    otherwise new noise in the changed context blocks clean files."""
+    calls = []
 
-    result, seen, _ = _run(tmp_path, monkeypatch, always_dirty)
-    assert result.status == "blocked"
-    assert len(seen) == 2
+    def rescan(text):
+        calls.append(text)
+        s = text.index("רינה גולד") if "רינה גולד" in text else 0
+        return False, [{"text": "רינה גולד", "label": "PER", "start": s, "end": s + 9}]
+
+    result, seen, _ = _run(tmp_path, monkeypatch, rescan)
+    assert result.status == "ok", result.message
+    assert len(calls) == 1 and len(seen) == 2
+
+
+def test_replaced_text_still_gets_regex_check(tmp_path, monkeypatch):
+    """The second validation still runs the regex / known-value checks."""
+    from app.deidentification import validation as v
+    result, seen, reid_map = _run(tmp_path, monkeypatch, _rescan_finding("רינה גולד"))
+    assert v.validate_deidentified(seen[1] + " 052-1234567", reid_map,
+                                   ner_rescan=False).failure_type == "regex"
 
 
 def test_rescan_failure_without_names_blocks_at_once(tmp_path, monkeypatch):

@@ -7,13 +7,13 @@ Pinecone, Claude).
 
 Public API
 ----------
-validate_deidentified(text, reid_map, skip_values=frozenset()) -> ValidationResult
+validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True) -> ValidationResult
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
 ValidationResult.found         — unreplaced NER entities (failure_type "ner_rescan");
-                                 the pipeline adds and replaces them, then validates
-                                 again (N1) — only a second failure blocks the file
+                                 the pipeline adds and replaces them (N1, not a block)
+                                 and re-checks with ner_rescan=False
 """
 
 import logging
@@ -157,7 +157,10 @@ _TOKEN_SCRUB = re.compile(TOKEN_REGEX)
 
 
 def validate_deidentified(
-    text: str, reid_map: dict, skip_values: "frozenset[str] | set[str]" = frozenset()
+    text: str,
+    reid_map: dict,
+    skip_values: "frozenset[str] | set[str]" = frozenset(),
+    ner_rescan: bool = True,
 ) -> ValidationResult:
     """Run all three de-identification validation checks in order.
 
@@ -178,6 +181,9 @@ def validate_deidentified(
 
     if not _check_reid_map_values(text, reid_map, skip_values):
         return ValidationResult(passed=False, failure_type="reid_map")
+
+    if not ner_rescan:
+        return ValidationResult(passed=True)
 
     clean, found = _ner_rescan(text)
     if not clean:
