@@ -86,7 +86,8 @@ def _run_dry(tmp_path, monkeypatch, reid_map, header, body="ילד בן שש."):
     patient.mkdir()
     (tmp_path / "אלי אליהו").mkdir()                     # another patient
     write_docx(patient / f"סיכום אבחון {_PATIENT}.docx",
-               ['בס"ד', "01/03/2026", *header, "הנדון: סיכום אבחון", "רקע:", body])
+               ['בס"ד', "01/03/2026", *header, "הנדון: סיכום אבחון", "רקע:", body,
+                *(["המלצות:", "להמשיך עם אלי."] if "המטפל אלי" in body else [])])
     seen = {}
     real_validate = pipeline.validate_deidentified
 
@@ -119,3 +120,24 @@ def test_other_patient_name_word_not_swept(tmp_path, monkeypatch):
     assert result.status == "ok", result.message
     assert "אמר אלי" in text          # ordinary word in another patient's file
     assert "שרי" not in text          # staff names stay global (23b-3)
+
+
+def test_ner_found_name_still_swept_in_own_file(tmp_path, monkeypatch):
+    """N5 skips other patients' name words, but never a value NER found in this
+    file: found in one field, it must be swept from every other field."""
+    from app.deidentification import deid
+
+    def fake_ner(text):
+        if "המטפל אלי" in text:
+            s = text.index("אלי")
+            return [{"text": "אלי", "label": "PER", "start": s, "end": s + 3}]
+        return []
+
+    monkeypatch.setattr(deid, "is_model_loaded", lambda: True)
+    monkeypatch.setattr(deid, "extract_entities", fake_ner)
+    reid_map: dict = {}
+    add_entity(reid_map, "PERSON", "אלי")
+    result, text = _run_dry(tmp_path, monkeypatch, reid_map, ["שם: ישראל ישראלי"],
+                            "המטפל אלי הגיע")
+    assert result.status == "ok", result.message
+    assert "אלי" not in text

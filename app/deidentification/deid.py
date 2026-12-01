@@ -42,6 +42,7 @@ def deidentify_text(
     name_variants: "list[str]",
     reid_map: dict,
     source_path: str,
+    ner_found: "set[str] | None" = None,
 ) -> str:
     """Apply Pass 1 de-identification to *text*.
 
@@ -65,6 +66,10 @@ def deidentify_text(
                           itself; deduplication is not required here.
     reid_map:             Mutable re-id map dict; updated in-place.
     source_path:          Source file path — used only in log messages (no PII).
+    ner_found:            Optional set; every NER-found value is added to it, so
+                          the caller can keep those values in the sweep (N5
+                          skips only patient name words, never a name NER
+                          actually found in this file).
 
     Returns
     -------
@@ -110,6 +115,8 @@ def deidentify_text(
             else:
                 continue
 
+            if ner_found is not None:
+                ner_found.add(entity_text)
             # Replace the specific span (offset-based, last span first)
             text = text[:start] + token + text[end:]
 

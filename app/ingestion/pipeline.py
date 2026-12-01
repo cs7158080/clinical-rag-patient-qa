@@ -40,6 +40,7 @@ from app.deidentification.reid_map import (
     save as save_reid_map,
     token_to_hash,
 )
+from app.deidentification.patterns import value_regex
 from app.deidentification.validation import validate_deidentified
 from app.storage.db import (
     delete_rows_for_file,
@@ -167,15 +168,20 @@ def _map_text_fields(data: dict, fn) -> None:
         ]
 
 
-def _joined_text_fields(data: dict) -> str:
-    """All text fields joined — what Pass 2 validates."""
+def _all_text_values(data: dict) -> "list[str]":
+    """Every non-empty de-identified text field of *data*."""
     texts = (
         list(data.get("sections", {}).values())
         + list(data.get("domains", {}).values())
         + [r["goals_text"] for r in data.get("goals_rows", [])]
         + [b["session_text"] for b in data.get("session_blocks", [])]
     )
-    return " ".join(t for t in texts if t)
+    return [t for t in texts if t]
+
+
+def _joined_text_fields(data: dict) -> str:
+    """All text fields joined — what Pass 2 validates."""
+    return " ".join(_all_text_values(data))
 
 
 class FamilyAStoreEvent(Event):
@@ -306,12 +312,13 @@ class IngestionWorkflow(Workflow):
         patient_id = token_to_hash(patient_token)
 
         deid_data = dict(ev.parsed_data)
+        ner_found: "set[str]" = set()
 
         # Apply de-identification to all text fields based on template type.
         # Sections: Family A document sections, or treatment-plan header fields
         deid_data["sections"] = {
             section_key: deidentify_text(
-                text, patient_folder_name, variants, self._reid_map, file_path
+                text, patient_folder_name, variants, self._reid_map, file_path, ner_found
             )
             for section_key, text in deid_data.get("sections", {}).items()
         }
@@ -320,7 +327,7 @@ class IngestionWorkflow(Workflow):
             deid_domains: dict[str, str] = {}
             for domain, text in deid_data.get("domains", {}).items():
                 deid_domains[domain] = deidentify_text(
-                    text, patient_folder_name, variants, self._reid_map, file_path
+                    text, patient_folder_name, variants, self._reid_map, file_path, ner_found
                 )
             deid_data["domains"] = deid_domains
 
@@ -335,6 +342,7 @@ class IngestionWorkflow(Workflow):
                         variants,
                         self._reid_map,
                         file_path,
+                        ner_found,
                     ),
                 })
             deid_data["goals_rows"] = deid_goals
@@ -349,9 +357,14 @@ class IngestionWorkflow(Workflow):
                         variants,
                         self._reid_map,
                         file_path,
+                        ner_found,
                     ),
                 })
             deid_data["session_blocks"] = deid_sessions
+
+        # A name NER found anywhere in this file is swept in all its fields,
+        # even when it equals another patient's name word.
+        skip_values = skip_values - ner_found
 
         # Final deterministic sweep — the reid map now contains everything
         # discovered in ALL fields of this file (and previous files), so a
@@ -361,20 +374,27 @@ class IngestionWorkflow(Workflow):
         validation_result = validate_deidentified(
             _joined_text_fields(deid_data), self._reid_map, skip_values
         )
+        # N1: names the Pass 2 re-scan finds are added and replaced in every
+        # field (not a block); Pass 2 then runs again and only a second failure
+        # blocks the file. A span that occurs in no single field (it crossed a
+        # field join or a masked token) cannot be replaced: it is not added,
+        # so it never pollutes the map — the second validation blocks.
+        texts = _all_text_values(deid_data)
+        replaceable = [
+            e for e in validation_result.found
+            if any(value_regex(e["text"]).search(t) for t in texts)
+        ]
         if validation_result.found:
-            # N1: names the Pass 2 re-scan finds are added and replaced in every
-            # field (not a block); Pass 2 then runs again and only a second
-            # failure blocks the file.
-            for entity in validation_result.found:
+            for entity in replaceable:
                 add_entity(
                     self._reid_map, "PERSON" if entity["label"] == "PER" else "INST",
                     entity["text"],
                 )
             logger.info(
                 "deidentify_step: Pass 2 re-scan added %d name(s) for %s",
-                len(validation_result.found), file_path,
+                len(replaceable), file_path,
             )
-            rescan_skip = skip_values - {e["text"] for e in validation_result.found}
+            rescan_skip = skip_values - {e["text"] for e in replaceable}
             _map_text_fields(
                 deid_data, lambda t: sweep_reid_values(t, self._reid_map, rescan_skip)
             )

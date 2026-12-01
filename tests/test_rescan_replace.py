@@ -70,3 +70,13 @@ def test_rescan_failure_without_names_blocks_at_once(tmp_path, monkeypatch):
     result, seen, _ = _run(tmp_path, monkeypatch, lambda text: (False, []))
     assert result.status == "blocked"
     assert len(seen) == 1
+
+
+def test_rescan_span_absent_from_every_field_is_not_added(tmp_path, monkeypatch):
+    """A re-scan span across a field join cannot be replaced: block, map unpolluted."""
+    def cross_join(text):
+        return False, [{"text": "גולד להמשיך", "label": "PER", "start": 0, "end": 11}]
+
+    result, seen, reid_map = _run(tmp_path, monkeypatch, cross_join)
+    assert result.status == "blocked"
+    assert "גולד להמשיך" not in reid_map.values()
