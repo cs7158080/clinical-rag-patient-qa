@@ -153,6 +153,31 @@ def _other_patient_name_words(file_path: str, patient_folder_name: str) -> "set[
     return name_words(folders)
 
 
+def _map_text_fields(data: dict, fn) -> None:
+    """Apply *fn* to every de-identified text field of *data*, in place."""
+    if "sections" in data:
+        data["sections"] = {k: fn(v) for k, v in data["sections"].items()}
+    if "domains" in data:
+        data["domains"] = {k: fn(v) for k, v in data["domains"].items()}
+    if "goals_rows" in data:
+        data["goals_rows"] = [{**r, "goals_text": fn(r["goals_text"])} for r in data["goals_rows"]]
+    if "session_blocks" in data:
+        data["session_blocks"] = [
+            {**b, "session_text": fn(b["session_text"])} for b in data["session_blocks"]
+        ]
+
+
+def _joined_text_fields(data: dict) -> str:
+    """All text fields joined — what Pass 2 validates."""
+    texts = (
+        list(data.get("sections", {}).values())
+        + list(data.get("domains", {}).values())
+        + [r["goals_text"] for r in data.get("goals_rows", [])]
+        + [b["session_text"] for b in data.get("session_blocks", [])]
+    )
+    return " ".join(t for t in texts if t)
+
+
 class FamilyAStoreEvent(Event):
     parsed_data: dict
 
@@ -331,35 +356,32 @@ class IngestionWorkflow(Workflow):
         # Final deterministic sweep — the reid map now contains everything
         # discovered in ALL fields of this file (and previous files), so a
         # name NER missed in one block but caught in another is still replaced.
-        deid_data["sections"] = {
-            k: sweep_reid_values(v, self._reid_map, skip_values)
-            for k, v in deid_data["sections"].items()
-        }
-        if ev.template_type in ("diagnosis", "clinic_visit_summary"):
-            deid_data["domains"] = {
-                k: sweep_reid_values(v, self._reid_map, skip_values)
-                for k, v in deid_data["domains"].items()
-            }
-        else:
-            deid_data["goals_rows"] = [
-                {**r, "goals_text": sweep_reid_values(r["goals_text"], self._reid_map, skip_values)}
-                for r in deid_data["goals_rows"]
-            ]
-            deid_data["session_blocks"] = [
-                {**b, "session_text": sweep_reid_values(b["session_text"], self._reid_map, skip_values)}
-                for b in deid_data["session_blocks"]
-            ]
+        _map_text_fields(deid_data, lambda t: sweep_reid_values(t, self._reid_map, skip_values))
 
-        # Pass 2 validation — collect all de-identified text fields
-        all_texts = (
-            list(deid_data.get("sections", {}).values())
-            + list(deid_data.get("domains", {}).values())
-            + [r["goals_text"] for r in deid_data.get("goals_rows", [])]
-            + [b["session_text"] for b in deid_data.get("session_blocks", [])]
+        validation_result = validate_deidentified(
+            _joined_text_fields(deid_data), self._reid_map, skip_values
         )
-        all_text = " ".join(t for t in all_texts if t)
+        if validation_result.found:
+            # N1: names the Pass 2 re-scan finds are added and replaced in every
+            # field (not a block); Pass 2 then runs again and only a second
+            # failure blocks the file.
+            for entity in validation_result.found:
+                add_entity(
+                    self._reid_map, "PERSON" if entity["label"] == "PER" else "INST",
+                    entity["text"],
+                )
+            logger.info(
+                "deidentify_step: Pass 2 re-scan added %d name(s) for %s",
+                len(validation_result.found), file_path,
+            )
+            rescan_skip = skip_values - {e["text"] for e in validation_result.found}
+            _map_text_fields(
+                deid_data, lambda t: sweep_reid_values(t, self._reid_map, rescan_skip)
+            )
+            validation_result = validate_deidentified(
+                _joined_text_fields(deid_data), self._reid_map, rescan_skip
+            )
 
-        validation_result = validate_deidentified(all_text, self._reid_map, skip_values)
         if not validation_result.passed:
             logger.error(
                 "deidentify_step: Pass 2 validation failed for %s: %s",

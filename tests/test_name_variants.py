@@ -96,7 +96,7 @@ def _run_dry(tmp_path, monkeypatch, reid_map, header, body="ילד בן שש."):
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
     monkeypatch.setattr(pipeline, "validate_deidentified", _capture)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     config = SimpleNamespace(models_dir="", run_mode="test", data_dir=str(tmp_path))
     [(_, result)] = asyncio.run(pipeline.run_ingestion(
         [str(tmp_path)], config, reid_map, None, None, dry_run=True))

@@ -99,3 +99,25 @@ def test_config_without_labels_refuses_to_load(tmp_path, monkeypatch, config):
         ner.load_ner_model(str(tmp_path))
 
     assert not ner.is_model_loaded()
+
+
+def _fake_needs_context(window_text: str) -> "list[dict]":
+    """Like the real model: a name too close to a window edge is missed."""
+    return [
+        e for e in _fake_window_fn(window_text)
+        if e["start"] >= 50 and e["end"] <= len(window_text) - 50
+    ]
+
+
+def test_three_views_find_name_missed_near_window_edge(monkeypatch):
+    """N1: view 0 alone misses a name just past its stride boundary; the
+    shifted views see it with enough context on both sides."""
+    monkeypatch.setattr(ner, "_session", object())
+    monkeypatch.setattr(ner, "_extract_entities_window", _fake_needs_context)
+    assert ner._WINDOW_CHARS == 400 and len(ner._VIEW_OFFSETS) == 3
+    offset = (ner._WINDOW_CHARS - ner._OVERLAP_CHARS) + 13
+    text = _text_with_name_at(offset, total_len=1200)
+
+    assert ner._scan_view(text, 0) == []
+    entities = ner.extract_entities(text)
+    assert [(e["start"], e["end"]) for e in entities] == [(offset, offset + len(_NAME))]

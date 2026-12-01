@@ -316,7 +316,7 @@ def test_plan_header_fields_are_stored_as_document_sections(tmp_path, db_path, m
     patient.mkdir(parents=True)
     _plan(patient, "01/03/2026", ["מטרת על: שיפור השיח", "05/03/2026", "מפגש."])
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     monkeypatch.setattr(pipeline, "get_cohere_embedding", lambda text, key, model: [0.0])
     monkeypatch.setattr(pipeline, "upsert_vectors", lambda index, vectors: None)
     config = SimpleNamespace(models_dir="", run_mode="test", data_dir=str(tmp_path),

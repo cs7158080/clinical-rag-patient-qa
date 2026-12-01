@@ -135,25 +135,32 @@ def is_model_loaded() -> bool:
 # Inference
 # ---------------------------------------------------------------------------
 
-# Sliding-window scan parameters. 800 Hebrew chars stay well under the
-# model's 512-token limit (~1.5-2.5 subwords per word); the 150-char
-# overlap must exceed the longest expected entity so nothing is ever cut.
-_WINDOW_CHARS = 800
-_OVERLAP_CHARS = 150
+# Sliding-window scan parameters (N1, measured by scripts/eval_ner.py on the
+# real-data gold list: W400 + 3 views + re-scan = 343/344 name occurrences,
+# W800 + 1 view = 302/344). The model finds more names in short windows, and
+# a name close to a window edge is often missed, so the text is tiled three
+# times, each tiling shifted by a third of the window, and the results are
+# united. Module constants on purpose (23a-1), not config keys. The overlap
+# must exceed the longest expected entity and stay below the window.
+_WINDOW_CHARS = 400
+_OVERLAP_CHARS = min(150, _WINDOW_CHARS // 3)
+_VIEW_OFFSETS = (0, _WINDOW_CHARS // 3, 2 * _WINDOW_CHARS // 3)
 
 
 def extract_entities(text: str) -> "list[dict]":
     """Run Hebrew NER on *text* and return a list of entity dicts.
 
-    Text longer than _WINDOW_CHARS is scanned in overlapping windows so the
-    model's 512-token limit never silently drops the tail of a document.
-    Entity offsets are always relative to the full *text*.
+    The text is scanned in overlapping windows of _WINDOW_CHARS (so the
+    model's 512-token limit never drops the tail of a document), once per
+    view in _VIEW_OFFSETS; entities of all views are united. Spans from
+    different views may overlap — callers resolve that with
+    patterns.kept_entity_spans. Entity offsets are relative to the full *text*.
 
     Each dict has the keys::
 
         {
             "text":  str,          # the original entity text
-            "label": str,          # "PER" | "ORG" | "LOC" | "MISC"
+            "label": str,          # "PER" | "ORG"
             "start": int,          # character offset in *text*
             "end":   int,          # character offset (exclusive)
         }
@@ -165,40 +172,59 @@ def extract_entities(text: str) -> "list[dict]":
             "NER model is not loaded. Call load_ner_model(models_dir) first."
         )
 
-    if len(text) <= _WINDOW_CHARS:
-        return _extract_entities_window(text)
-
-    stride = _WINDOW_CHARS - _OVERLAP_CHARS
+    memo: "dict[str, list[dict]]" = {}   # identical windows across views run once
     entities: "list[dict]" = []
-    seen_spans: "set[tuple[int, int, str]]" = set()
-
-    window_start = 0
-    while window_start < len(text):
-        window_text = text[window_start:window_start + _WINDOW_CHARS]
-        is_last_window = window_start + _WINDOW_CHARS >= len(text)
-
-        for ent in _extract_entities_window(window_text):
-            # Entities starting inside the overlap zone belong to the NEXT
-            # window, which sees them in full (overlap > any entity length).
-            if not is_last_window and ent["start"] >= stride:
-                continue
-            g_start = window_start + ent["start"]
-            g_end = window_start + ent["end"]
-            key = (g_start, g_end, ent["label"])
-            if key in seen_spans:
-                continue
-            seen_spans.add(key)
-            entities.append(
-                {"text": ent["text"], "label": ent["label"],
-                 "start": g_start, "end": g_end}
-            )
-
-        if is_last_window:
-            break
-        window_start += stride
-
-    entities.sort(key=lambda e: e["start"])
+    seen: "set[tuple[int, int, str]]" = set()
+    for offset in _VIEW_OFFSETS:
+        for ent in _scan_view(text, offset, memo):
+            key = (ent["start"], ent["end"], ent["label"])
+            if key not in seen:
+                seen.add(key)
+                entities.append(ent)
+    entities.sort(key=lambda e: (e["start"], e["end"]))
     return entities
+
+
+def _view_windows(text_len: int, offset: int) -> "list[tuple[int, int]]":
+    """[start, end) windows of one tiling. View 0 starts at 0; a view at
+    *offset* starts with the short window [0, offset + overlap), then tiles
+    from *offset* with the usual stride."""
+    stride = _WINDOW_CHARS - _OVERLAP_CHARS
+    if offset == 0 or offset >= text_len:
+        starts, ends = [0], [_WINDOW_CHARS]
+    else:
+        starts, ends = [0, offset], [offset + _OVERLAP_CHARS, offset + _WINDOW_CHARS]
+    while ends[-1] < text_len:
+        starts.append(starts[-1] + stride)
+        ends.append(starts[-1] + _WINDOW_CHARS)
+    return list(zip(starts, ends))
+
+
+def _scan_view(
+    text: str, offset: int, memo: "dict[str, list[dict]] | None" = None
+) -> "list[dict]":
+    """Entities of one tiling, in full-text offsets.
+
+    An entity starting inside the overlap with the next window belongs to
+    that next window, which sees it in full (overlap > any entity length).
+    """
+    memo = {} if memo is None else memo
+    windows = _view_windows(len(text), offset)
+    out: "list[dict]" = []
+    for i, (ws, we) in enumerate(windows):
+        is_last = we >= len(text)
+        window_text = text[ws:we]
+        if window_text not in memo:
+            memo[window_text] = _extract_entities_window(window_text)
+        for ent in memo[window_text]:
+            g_start = ws + ent["start"]
+            if not is_last and g_start >= windows[i + 1][0]:
+                continue
+            out.append({"text": ent["text"], "label": ent["label"],
+                        "start": g_start, "end": ws + ent["end"]})
+        if is_last:
+            break
+    return out
 
 
 def _extract_entities_window(text: str) -> "list[dict]":

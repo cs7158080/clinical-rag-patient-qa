@@ -116,7 +116,7 @@ def test_dry_run_reports_document_date_and_non_empty_counts(tmp_path, monkeypatc
         "ממצאי האבחון:", "תחביר – משפטים פשוטים.", "שטף -",          # שטף empty
     ])
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     config = SimpleNamespace(models_dir="", run_mode="test", data_dir=str(tmp_path))
 
     [(_, result)] = asyncio.run(pipeline.run_ingestion(

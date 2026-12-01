@@ -11,11 +11,14 @@ validate_deidentified(text, reid_map, skip_values=frozenset()) -> ValidationResu
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
+ValidationResult.found         — unreplaced NER entities (failure_type "ner_rescan");
+                                 the pipeline adds and replaces them, then validates
+                                 again (N1) — only a second failure blocks the file
 """
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from .patterns import (
@@ -37,6 +40,7 @@ logger = logging.getLogger(__name__)
 class ValidationResult:
     passed: bool
     failure_type: Optional[str] = None
+    found: "list[dict]" = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -98,8 +102,8 @@ def _check_reid_map_values(
     return True
 
 
-def _check_ner_rescan(text: str) -> bool:
-    """Return True (clean) if NER finds no unreplaced PER/ORG entities.
+def _ner_rescan(text: str) -> "tuple[bool, list[dict]]":
+    """(clean, unreplaced entities): NER must find no unreplaced PER/ORG entity.
 
     When the NER model is not loaded the behavior depends on run_mode:
     production — fail-closed (returns False, the file is blocked);
@@ -116,35 +120,32 @@ def _check_ner_rescan(text: str) -> bool:
                 "validation: NER model is not loaded in production mode — "
                 "failing validation (fail-closed)."
             )
-            return False
+            return False, []
         logger.warning(
             "validation: NER model not loaded (test mode) — skipping NER re-scan."
         )
-        return True
+        return True, []
 
     try:
         entities = extract_entities(text)
     except Exception as exc:  # noqa: BLE001
         logger.error("validation: NER re-scan raised an exception: %s", exc)
         # Conservative: if NER fails we cannot confirm safety — treat as failure
-        return False
+        return False, []
 
     # Same guards as Pass 1 (shared `kept_entity_spans`), so the validator is
     # never stricter than the sanitizer. Tokens are already masked by the caller.
-    for entity in kept_entity_spans(text, entities):
-        entity_text = entity["text"]
-        if _TOKEN_PATTERN.match(entity_text):
-            continue
-
-        label = entity.get("label", "?")
+    found = [
+        e for e in kept_entity_spans(text, entities)
+        if not _TOKEN_PATTERN.match(e["text"])
+    ]
+    for entity in found:
         logger.warning(
             "validation: NER re-scan found unreplaced %s entity %r.",
-            label,
-            entity_text,
+            entity["label"],
+            entity["text"],
         )
-        return False
-
-    return True
+    return not found, found
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +178,8 @@ def validate_deidentified(
     if not _check_reid_map_values(text, reid_map, skip_values):
         return ValidationResult(passed=False, failure_type="reid_map")
 
-    if not _check_ner_rescan(text):
-        return ValidationResult(passed=False, failure_type="ner_rescan")
+    clean, found = _ner_rescan(text)
+    if not clean:
+        return ValidationResult(passed=False, failure_type="ner_rescan", found=found)
 
     return ValidationResult(passed=True)
