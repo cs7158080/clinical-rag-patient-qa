@@ -20,7 +20,13 @@ logger = logging.getLogger(__name__)
 # Compiled regex patterns for structural PII
 # ---------------------------------------------------------------------------
 
-from .patterns import EMAIL_REGEX, NATIONAL_ID_REGEX, PHONE_REGEX  # noqa: F401 (re-export)
+from .patterns import (  # noqa: F401 (re-export)
+    EMAIL_REGEX,
+    NATIONAL_ID_REGEX,
+    PHONE_REGEX,
+    is_matchable_value,
+    value_regex,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -168,13 +174,16 @@ def sweep_reid_values(text: str, reid_map: dict) -> str:
     """Final deterministic sweep — replace any known re-id map value still
     present in *text* with its token.
 
-    Mirrors the Pass 2 reid_map substring check exactly, so a value that
-    would fail validation is replaced instead of blocking the file. Handles
+    Mirrors the Pass 2 reid_map check exactly (same `value_regex` matcher: a
+    whole word with one optional prefix letter, never a fragment inside a
+    word), so a value that would fail validation is replaced instead of
+    blocking the file. Handles
     names NER caught in one block but missed in another. Longer values are
     replaced first so full names win over their component words. Values that
-    are short or purely ASCII-alphanumeric are skipped: digits/IDs are already
-    handled by the structural regexes, and such values could otherwise match
-    inside token hex strings and corrupt them.
+    are short or purely ASCII-alphanumeric are skipped
+    (`is_matchable_value`): digits/IDs are already handled by the structural
+    regexes, and such values could otherwise match inside token hex strings
+    and corrupt them.
 
     The PERSON_ prefix is safe for any entity type — re-identification
     resolves tokens by hash, not by prefix.
@@ -182,10 +191,10 @@ def sweep_reid_values(text: str, reid_map: dict) -> str:
     for hash_hex, value in sorted(
         reid_map.items(), key=lambda kv: len(kv[1] or ""), reverse=True
     ):
-        if not value or len(value) < 2 or re.fullmatch(r"[0-9A-Za-z_]+", value):
+        if not is_matchable_value(value):
             continue
-        if value in text:
-            text = text.replace(value, f"PERSON_{hash_hex}")
+        token = f"PERSON_{hash_hex}"
+        text = value_regex(value).sub(lambda m: m.group(1) + token, text)
     return text
 
 

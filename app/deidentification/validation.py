@@ -18,7 +18,13 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .patterns import EMAIL_REGEX, NATIONAL_ID_REGEX, PHONE_REGEX
+from .patterns import (
+    EMAIL_REGEX,
+    NATIONAL_ID_REGEX,
+    PHONE_REGEX,
+    is_matchable_value,
+    value_regex,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +69,22 @@ def _check_regex_patterns(text: str) -> bool:
 
 
 def _check_reid_map_values(text: str, reid_map: dict) -> bool:
-    """Return True (clean) if no raw value from the re-id map appears in *text*.
+    """Return True (clean) if no value from the re-id map appears in *text*.
 
+    Values the sweep word-matches use the identical matcher (`value_regex`:
+    whole word + one optional prefix letter), so the gate never blocks on a
+    fragment the sweep correctly left alone. Short / ASCII-alphanumeric values
+    (which the sweep skips) are still checked as raw substrings.
     A hit means a substitution was missed during Pass 1.
     """
     for raw_value in reid_map.values():
-        if raw_value and raw_value in text:
+        if not raw_value:
+            continue
+        if is_matchable_value(raw_value):
+            hit = value_regex(raw_value).search(text) is not None
+        else:
+            hit = raw_value in text
+        if hit:
             logger.warning(
                 "validation: reid_map check failed — plaintext value %r found in the text.",
                 raw_value,
