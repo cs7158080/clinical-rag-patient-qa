@@ -52,8 +52,6 @@ def upsert_vectors(index: Any, vectors: list[dict]) -> None:
         logger.info("upsert_vectors called with empty list — nothing to upsert")
         return
 
-    # Pinecone SDK v3 accepts a list of dicts directly (with 'id', 'values',
-    # 'metadata' keys) or a list of tuples. We pass dicts.
     index.upsert(vectors=vectors)
     logger.info("Upserted %d vectors to Pinecone", len(vectors))
 
@@ -102,8 +100,7 @@ def query_pinecone(
         include_metadata=True,
     )
 
-    # Pinecone SDK v3 returns a QueryResponse object; matches is a list of ScoredVector
-    matches = response.matches if hasattr(response, "matches") else response.get("matches", [])
+    matches = response.matches
     logger.info(
         "Pinecone query returned %d matches (patient=%s, date_from=%s, date_to=%s)",
         len(matches),
@@ -114,9 +111,9 @@ def query_pinecone(
 
     return [
         {
-            "id": m.id if hasattr(m, "id") else m["id"],
-            "score": m.score if hasattr(m, "score") else m["score"],
-            "metadata": dict(m.metadata) if hasattr(m, "metadata") and m.metadata else (m.get("metadata", {}) if isinstance(m, dict) else {}),
+            "id": m.id,
+            "score": m.score,
+            "metadata": dict(m.metadata) if m.metadata else {},
         }
         for m in matches
     ]

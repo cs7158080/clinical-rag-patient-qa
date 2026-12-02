@@ -7,18 +7,27 @@ Pinecone, Claude).
 
 Public API
 ----------
-validate_deidentified(text, reid_map) -> ValidationResult
+validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True) -> ValidationResult
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
+ValidationResult.found         — unreplaced NER entities (failure_type "ner_rescan")
 """
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
-from .patterns import EMAIL_REGEX, NATIONAL_ID_REGEX, PHONE_REGEX
+from .patterns import (
+    EMAIL_REGEX,
+    NATIONAL_ID_REGEX,
+    PHONE_REGEX,
+    TOKEN_REGEX,
+    is_matchable_value,
+    kept_entity_spans,
+    value_regex,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +39,7 @@ logger = logging.getLogger(__name__)
 class ValidationResult:
     passed: bool
     failure_type: Optional[str] = None
+    found: "list[dict]" = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -62,13 +72,23 @@ def _check_regex_patterns(text: str) -> bool:
     return True
 
 
-def _check_reid_map_values(text: str, reid_map: dict) -> bool:
-    """Return True (clean) if no raw value from the re-id map appears in *text*.
+def _check_reid_map_values(
+    text: str, reid_map: dict, skip_values: "frozenset[str] | set[str]" = frozenset()
+) -> bool:
+    """Return True (clean) if no value from the re-id map appears in *text*.
 
+    Same matcher and *skip_values* as the sweep; values the sweep cannot
+    word-match are checked as raw substrings.
     A hit means a substitution was missed during Pass 1.
     """
     for raw_value in reid_map.values():
-        if raw_value and raw_value in text:
+        if not raw_value or raw_value in skip_values:
+            continue
+        if is_matchable_value(raw_value):
+            hit = value_regex(raw_value).search(text) is not None
+        else:
+            hit = raw_value in text
+        if hit:
             logger.warning(
                 "validation: reid_map check failed — plaintext value %r found in the text.",
                 raw_value,
@@ -77,8 +97,8 @@ def _check_reid_map_values(text: str, reid_map: dict) -> bool:
     return True
 
 
-def _check_ner_rescan(text: str) -> bool:
-    """Return True (clean) if NER finds no unreplaced PER/ORG entities.
+def _ner_rescan(text: str) -> "tuple[bool, list[dict]]":
+    """(clean, unreplaced entities): NER must find no unreplaced PER/ORG entity.
 
     When the NER model is not loaded the behavior depends on run_mode:
     production — fail-closed (returns False, the file is blocked);
@@ -95,59 +115,45 @@ def _check_ner_rescan(text: str) -> bool:
                 "validation: NER model is not loaded in production mode — "
                 "failing validation (fail-closed)."
             )
-            return False
+            return False, []
         logger.warning(
             "validation: NER model not loaded (test mode) — skipping NER re-scan."
         )
-        return True
+        return True, []
 
     try:
         entities = extract_entities(text)
     except Exception as exc:  # noqa: BLE001
         logger.error("validation: NER re-scan raised an exception: %s", exc)
         # Conservative: if NER fails we cannot confirm safety — treat as failure
-        return False
+        return False, []
 
-    for entity in entities:
-        entity_text = entity.get("text", "")
-
-        # Already de-identified in Pass 1 — a token here is expected and fine.
-        if _TOKEN_PATTERN.match(entity_text):
-            continue
-
-        # Apply the SAME guards Pass 1 uses before it treats a span as a real
-        # entity (deid.deidentify_text): skip subword-fragment noise (too short
-        # or no Hebrew letter) and prefix-attached spans. Without this the
-        # validator is stricter than the sanitizer and blocks on spans Pass 1
-        # legitimately declined to replace.
-        start = entity.get("start", 0)
-        end = entity.get("end", 0)
-        if len(entity_text.strip()) < 2 or not re.search(r"[֐-׿]", entity_text):
-            continue
-        if (start > 0 and text[start - 1].isalpha()) or (
-            end < len(text) and text[end].isalpha()
-        ):
-            continue
-
-        label = entity.get("label", "?")
+    found = [
+        e for e in kept_entity_spans(text, entities)
+        if not _TOKEN_PATTERN.match(e["text"])
+    ]
+    for entity in found:
         logger.warning(
             "validation: NER re-scan found unreplaced %s entity %r.",
-            label,
-            entity_text,
+            entity["label"],
+            entity["text"],
         )
-        return False
-
-    return True
+    return not found, found
 
 
 # ---------------------------------------------------------------------------
 # Main gate
 # ---------------------------------------------------------------------------
 
-_TOKEN_SCRUB = re.compile(r"(?:PERSON|INST|ID|PHONE|EMAIL)_[0-9a-f]{64}")
+_TOKEN_SCRUB = re.compile(TOKEN_REGEX)
 
 
-def validate_deidentified(text: str, reid_map: dict) -> ValidationResult:
+def validate_deidentified(
+    text: str,
+    reid_map: dict,
+    skip_values: "frozenset[str] | set[str]" = frozenset(),
+    ner_rescan: bool = True,
+) -> ValidationResult:
     """Run all three de-identification validation checks in order.
 
     Checks are applied in order: regex → reid_map → ner_rescan.
@@ -165,10 +171,14 @@ def validate_deidentified(text: str, reid_map: dict) -> ValidationResult:
     if not _check_regex_patterns(text):
         return ValidationResult(passed=False, failure_type="regex")
 
-    if not _check_reid_map_values(text, reid_map):
+    if not _check_reid_map_values(text, reid_map, skip_values):
         return ValidationResult(passed=False, failure_type="reid_map")
 
-    if not _check_ner_rescan(text):
-        return ValidationResult(passed=False, failure_type="ner_rescan")
+    if not ner_rescan:
+        return ValidationResult(passed=True)
+
+    clean, found = _ner_rescan(text)
+    if not clean:
+        return ValidationResult(passed=False, failure_type="ner_rescan", found=found)
 
     return ValidationResult(passed=True)

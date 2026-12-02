@@ -10,10 +10,6 @@ route_step         : Route de-identified data to the correct storage branch.
 store_family_a_step: Store Family A chunks (sections + domain findings) in SQLite.
 embed_step         : Embed treatment plan chunks via Cohere.
 store_treatment_step: Upsert vectors to Pinecone, store chunks in SQLite.
-
-Module-level entry point
-------------------------
-run_ingestion(patients_root, config, reid_map, db_path, pinecone_index)
 """
 
 import hashlib
@@ -33,9 +29,10 @@ from llama_index.core.workflow import (  # type: ignore
 )
 
 from app.deidentification.deid import (
+    collect_name_variants,
     deidentify_text,
+    name_words,
     sweep_reid_values,
-    validate_name_variants,
 )
 from app.deidentification.ner import load_ner_model
 from app.deidentification.reid_map import (
@@ -43,6 +40,7 @@ from app.deidentification.reid_map import (
     save as save_reid_map,
     token_to_hash,
 )
+from app.deidentification.patterns import value_regex
 from app.deidentification.validation import validate_deidentified
 from app.storage.db import (
     delete_rows_for_file,
@@ -140,6 +138,49 @@ def _iso_date(value: Optional[str]) -> Optional[date]:
         return None
 
 
+def _other_patient_name_words(file_path: str, patient_folder_name: str) -> "set[str]":
+    """Name words of the sibling patient folders (folder names only)."""
+    root = os.path.dirname(os.path.dirname(file_path))
+    try:
+        folders = [
+            f for f in os.listdir(root)
+            if f != patient_folder_name and os.path.isdir(os.path.join(root, f))
+        ]
+    except OSError:
+        return set()
+    return name_words(folders)
+
+
+def _map_text_fields(data: dict, fn) -> None:
+    """Apply *fn* to every de-identified text field of *data*, in place."""
+    if "sections" in data:
+        data["sections"] = {k: fn(v) for k, v in data["sections"].items()}
+    if "domains" in data:
+        data["domains"] = {k: fn(v) for k, v in data["domains"].items()}
+    if "goals_rows" in data:
+        data["goals_rows"] = [{**r, "goals_text": fn(r["goals_text"])} for r in data["goals_rows"]]
+    if "session_blocks" in data:
+        data["session_blocks"] = [
+            {**b, "session_text": fn(b["session_text"])} for b in data["session_blocks"]
+        ]
+
+
+def _all_text_values(data: dict) -> "list[str]":
+    """Every non-empty de-identified text field of *data*."""
+    texts = (
+        list(data.get("sections", {}).values())
+        + list(data.get("domains", {}).values())
+        + [r["goals_text"] for r in data.get("goals_rows", [])]
+        + [b["session_text"] for b in data.get("session_blocks", [])]
+    )
+    return [t for t in texts if t]
+
+
+def _joined_text_fields(data: dict) -> str:
+    """All text fields joined — what Pass 2 validates."""
+    return " ".join(_all_text_values(data))
+
+
 class FamilyAStoreEvent(Event):
     parsed_data: dict
 
@@ -191,7 +232,7 @@ class IngestionWorkflow(Workflow):
         filename = os.path.basename(file_path)
         patient_folder_name = os.path.basename(os.path.dirname(file_path))
 
-        # Document type from the filename only (PLAN.md 3-X) — before reading,
+        # Document type from the filename only — before reading,
         # so an unrecognised file is never opened.
         matched = classify_filename(filename)
         if not matched:
@@ -206,7 +247,8 @@ class IngestionWorkflow(Workflow):
 
         # Hash check
         try:
-            file_bytes = open(file_path, "rb").read()
+            with open(file_path, "rb") as fh:
+                file_bytes = fh.read()
         except OSError as exc:
             logger.error("parse_step: cannot read file %s: %s", file_path, exc)
             return StopEvent(result=IngestResult(
@@ -234,7 +276,7 @@ class IngestionWorkflow(Workflow):
 
         parsed_data["file_hash"] = file_hash
 
-        # Date of birth: a full date → ISO, anything else → warning, not stored (28a-2)
+        # Date of birth: a full date → ISO, anything else → warning, not stored
         header = parsed_data["header"]
         header["date_of_birth"], dob_warnings = normalize_date_of_birth(header.get("date_of_birth"))
         parsed_data["warnings"] = parsed_data.get("warnings", []) + dob_warnings
@@ -244,34 +286,20 @@ class IngestionWorkflow(Workflow):
     # ------------------------------------------------------------------
     # Step 2: De-identify
     # ------------------------------------------------------------------
-
     @step
     async def deidentify_step(
         self, ctx: Context, ev: ParsedEvent
     ) -> Union[DeidentifiedEvent, BlockedEvent]:
-        """Validate name variants, apply Pass 1 de-identification, run Pass 2 gate."""
+        """Collect name forms, apply Pass 1 de-identification, run Pass 2 gate."""
 
         patient_folder_name = ev.parsed_data["patient_folder_name"]
         file_path = ev.parsed_data["file_path"]
 
-        # Validate name variants from the three sources
         header_name = ev.parsed_data.get("header", {}).get("name")
-        filename = os.path.basename(file_path)
-        variants, had_conflict = validate_name_variants(
-            patient_folder_name, filename, header_name
-        )
+        variants = collect_name_variants(patient_folder_name, header_name)
 
-        if had_conflict:
-            logger.error(
-                "deidentify_step: name conflict detected for %s "
-                "(conflict type: last_name_mismatch)",
-                file_path,
-            )
-            return BlockedEvent(
-                reason="name_conflict",
-                message="שם המטופל בכותרת הקובץ שונה משם התיקייה",
-                file_path=file_path,
-            )
+        # Other patients' name words are replaced only in their own files.
+        skip_values = _other_patient_name_words(file_path, patient_folder_name) - name_words(variants)
 
         # Ensure the patient entity exists in the re-id map; the patient_id
         # IS the key of the patient's PERSON entry (identity by construction).
@@ -279,15 +307,13 @@ class IngestionWorkflow(Workflow):
         patient_id = token_to_hash(patient_token)
 
         deid_data = dict(ev.parsed_data)
-        # Preserve parent_domains mapping (needed for domain storage in store_family_a_step)
-        if "parent_domains" not in deid_data:
-            deid_data["parent_domains"] = {}
+        ner_found: "set[str]" = set()
 
         # Apply de-identification to all text fields based on template type.
-        # Sections: Family A document sections, or treatment-plan header fields (T2 5-ד)
+        # Sections: Family A document sections, or treatment-plan header fields
         deid_data["sections"] = {
             section_key: deidentify_text(
-                text, patient_folder_name, variants, self._reid_map, file_path
+                text, patient_folder_name, variants, self._reid_map, file_path, ner_found
             )
             for section_key, text in deid_data.get("sections", {}).items()
         }
@@ -296,7 +322,7 @@ class IngestionWorkflow(Workflow):
             deid_domains: dict[str, str] = {}
             for domain, text in deid_data.get("domains", {}).items():
                 deid_domains[domain] = deidentify_text(
-                    text, patient_folder_name, variants, self._reid_map, file_path
+                    text, patient_folder_name, variants, self._reid_map, file_path, ner_found
                 )
             deid_data["domains"] = deid_domains
 
@@ -311,6 +337,7 @@ class IngestionWorkflow(Workflow):
                         variants,
                         self._reid_map,
                         file_path,
+                        ner_found,
                     ),
                 })
             deid_data["goals_rows"] = deid_goals
@@ -325,42 +352,46 @@ class IngestionWorkflow(Workflow):
                         variants,
                         self._reid_map,
                         file_path,
+                        ner_found,
                     ),
                 })
             deid_data["session_blocks"] = deid_sessions
 
+        skip_values = skip_values - ner_found
+
         # Final deterministic sweep — the reid map now contains everything
         # discovered in ALL fields of this file (and previous files), so a
         # name NER missed in one block but caught in another is still replaced.
-        deid_data["sections"] = {
-            k: sweep_reid_values(v, self._reid_map)
-            for k, v in deid_data["sections"].items()
-        }
-        if ev.template_type in ("diagnosis", "clinic_visit_summary"):
-            deid_data["domains"] = {
-                k: sweep_reid_values(v, self._reid_map)
-                for k, v in deid_data["domains"].items()
-            }
-        else:
-            deid_data["goals_rows"] = [
-                {**r, "goals_text": sweep_reid_values(r["goals_text"], self._reid_map)}
-                for r in deid_data["goals_rows"]
-            ]
-            deid_data["session_blocks"] = [
-                {**b, "session_text": sweep_reid_values(b["session_text"], self._reid_map)}
-                for b in deid_data["session_blocks"]
-            ]
+        _map_text_fields(deid_data, lambda t: sweep_reid_values(t, self._reid_map, skip_values))
 
-        # Pass 2 validation — collect all de-identified text fields
-        all_texts = (
-            list(deid_data.get("sections", {}).values())
-            + list(deid_data.get("domains", {}).values())
-            + [r["goals_text"] for r in deid_data.get("goals_rows", [])]
-            + [b["session_text"] for b in deid_data.get("session_blocks", [])]
+        validation_result = validate_deidentified(
+            _joined_text_fields(deid_data), self._reid_map, skip_values
         )
-        all_text = " ".join(t for t in all_texts if t)
+        # Re-scan finds are added and replaced, not a block; NER does not run
+        # again. A find that occurs in no single field cannot be replaced.
+        texts = _all_text_values(deid_data)
+        replaceable = [
+            e for e in validation_result.found
+            if any(value_regex(e["text"]).search(t) for t in texts)
+        ]
+        if validation_result.found and len(replaceable) == len(validation_result.found):
+            for entity in replaceable:
+                add_entity(
+                    self._reid_map, "PERSON" if entity["label"] == "PER" else "INST",
+                    entity["text"],
+                )
+            logger.info(
+                "deidentify_step: Pass 2 re-scan added %d name(s) for %s",
+                len(replaceable), file_path,
+            )
+            rescan_skip = skip_values - {e["text"] for e in replaceable}
+            _map_text_fields(
+                deid_data, lambda t: sweep_reid_values(t, self._reid_map, rescan_skip)
+            )
+            validation_result = validate_deidentified(
+                _joined_text_fields(deid_data), self._reid_map, rescan_skip, ner_rescan=False
+            )
 
-        validation_result = validate_deidentified(all_text, self._reid_map)
         if not validation_result.passed:
             logger.error(
                 "deidentify_step: Pass 2 validation failed for %s: %s",
@@ -429,8 +460,8 @@ class IngestionWorkflow(Workflow):
         """Store the patient's DOB (ISO) unless ANOTHER file already stored a different one.
 
         The first stored value stays and a differing value from another file is a
-        warning (28a-3); re-ingesting the file the stored value came from replaces it
-        (28a-4). A legacy raw value (stored before T2) is replaced silently.
+        warning; re-ingesting the file the stored value came from replaces it
+        . A legacy raw value (stored before T2) is replaced silently.
         """
         if not dob:
             return []
@@ -488,7 +519,6 @@ class IngestionWorkflow(Workflow):
         file_path: str = data["file_path"]
         parent_domains: dict = data.get("parent_domains", {})
 
-        # Old rows out, new rows in, file marked ingested — all or nothing (24a, T2 6-א/6-ג)
         try:
             with transaction(self._db_path) as conn:
                 delete_rows_for_file(self._db_path, file_path, conn=conn)
@@ -726,7 +756,7 @@ async def run_ingestion(
             logger.error("run_ingestion: NER model failed to load: %s", exc)
             raise RuntimeError(
                 "מודל ה-NER אינו זמין — טעינת קבצים חסומה במצב production. "
-                "יש להריץ setup.bat כדי להוריד ולהמיר את המודל."
+                "יש להעתיק את תיקיית models מקובץ ה-ZIP של הגרסה לתיקיית המערכת."
             ) from exc
         logger.warning(
             "run_ingestion: run_mode=test — NER model unavailable (%s). "
@@ -773,31 +803,3 @@ async def run_ingestion(
                 results.append((file_path, result))
 
     return results
-
-
-if __name__ == "__main__":
-    import asyncio
-    from app.config import get_config
-    from app.storage.pinecone_client import init_pinecone
-    from app.deidentification.reid_map import load as load_reid_map
-
-    async def run():
-        config = get_config()
-        db_path = os.path.join(config.data_dir, "clinical_rag.db")
-        reid_map_path = os.path.join(config.data_dir, "reid_map.json")
-        reid_map = load_reid_map(reid_map_path)
-        pinecone_index = init_pinecone(config.pinecone_api_key, config.pinecone.index_name)
-
-        result = await run_ingestion(
-            patients_roots=config.patients_roots,
-            config=config,
-            reid_map=reid_map,
-            db_path=db_path,
-            pinecone_index=pinecone_index,
-        )
-        return result
-
-    asyncio.run(run())
-
-
-        

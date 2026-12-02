@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from app.deidentification.deid import deidentify_text, validate_name_variants
+from app.deidentification.deid import collect_name_variants, deidentify_text
 from app.deidentification.validation import validate_deidentified
 from app.deidentification.reid_map import (
     add_entity,
@@ -43,8 +43,7 @@ def _deid(text: str, reid_map: dict | None = None) -> str:
     """Convenience wrapper: run deidentify_text with the test patient."""
     if reid_map is None:
         reid_map = _base_reid_map()
-    variants, conflict = validate_name_variants(_PATIENT_FOLDER, "", None)
-    assert not conflict, "Test helper: unexpected name conflict"
+    variants = collect_name_variants(_PATIENT_FOLDER, None)
     return deidentify_text(
         text=text,
         patient_folder_name=_PATIENT_FOLDER,
@@ -329,68 +328,33 @@ def test_reidentify_text_multiple_tokens():
 
 
 # ---------------------------------------------------------------------------
-# Name variant validation
+# K5 — Pass 1 regexes never match inside a token
 # ---------------------------------------------------------------------------
 
-def test_name_variant_valid():
-    """When the filename last name matches the canonical last name, no conflict is raised."""
-    patient_folder = "כהן יוסי"
-    filename = "אבחון בנים כהן יוסי.docx"
-    header_name = None
+def test_phone_regex_never_corrupts_existing_token(monkeypatch):
+    """A token whose hex holds a phone-like digit run (0171745735) must survive
+    the Pass 1 phone / ID / email steps unchanged and re-identify exactly."""
+    from app.deidentification import reid_map as reid_module
 
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
+    real_token_hex = reid_module.secrets.token_hex
+    first = ["f0171745735e07a1eaec85ff997f1044ddaacae226ddfefdb6bc27bd2c6c70b1"]
+    monkeypatch.setattr(reid_module.secrets, "token_hex",
+                        lambda n: first.pop() if first else real_token_hex(n))
+    reid_map: dict = {}
+    token = add_entity(reid_map, "PERSON", "לוי")
+    text = f"דיברתי עם {token}, טלפון 052-1234567 ות.ז. 123456789"
 
-    assert had_conflict is False
-    # Canonical name must always be first in the variant list
-    assert variants[0] == patient_folder
+    out = deidentify_text(text, "כהן יוסי", ["כהן יוסי"], reid_map, "x.docx")
 
-
-def test_name_variant_conflict():
-    """When the filename contains a different last name, a conflict must be returned."""
-    patient_folder = "כהן יוסי"
-    filename = "אבחון בנים לוי דוד.docx"  # different last name
-    header_name = None
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is True
-    assert variants == []
+    assert token in out
+    assert "0171745735" not in reid_map.values()
+    assert reidentify_text(reid_map, out) == "דיברתי עם לוי, טלפון 052-1234567 ות.ז. 123456789"
 
 
-def test_name_variant_header_accepted():
-    """A header name whose last word matches the canonical last word is accepted.
-
-    Implementation note: the code uses the LAST word of patient_folder_name as the
-    canonical "last name" key.  For folder "כהן יוסי" the canonical key is "יוסי".
-    A header variant is accepted when its own last word also equals "יוסי".
-    """
-    patient_folder = "כהן יוסי"
-    filename = ""
-    # Header whose last word matches the canonical key ("יוסי")
-    header_name = "שרה יוסי"  # different first word, same last word
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is False
-    assert patient_folder in variants
-    assert header_name in variants
-
-
-def test_name_variant_header_conflict():
-    """A header name with a different last name triggers a conflict."""
-    patient_folder = "כהן יוסי"
-    filename = ""
-    header_name = "דוד לוי"  # entirely different name
-
-    variants, had_conflict = validate_name_variants(patient_folder, filename, header_name)
-
-    assert had_conflict is True
-    assert variants == []
-
-
-def test_name_variant_empty_folder():
-    """An empty patient_folder_name returns an empty list without conflict."""
-    variants, had_conflict = validate_name_variants("", "anything.docx", None)
-
-    assert variants == []
-    assert had_conflict is False
+def test_token_masking_is_lossless_with_many_tokens():
+    reid_map: dict = {}
+    tokens = [add_entity(reid_map, "PERSON", f"שם{i}") for i in range(50)]
+    text = " ".join(tokens) + " 03-1234567"
+    out = deidentify_text(text, "כהן יוסי", ["כהן יוסי"], reid_map, "x.docx")
+    assert out.split()[:50] == tokens
+    assert "03-1234567" not in out

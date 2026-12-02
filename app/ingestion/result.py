@@ -1,5 +1,5 @@
 """
-result.py — outcome of ingesting one file (PLAN.md item 24c) and the UI load report.
+result.py — outcome of ingesting one file and the UI load report.
 """
 
 import os

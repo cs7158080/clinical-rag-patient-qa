@@ -2,7 +2,7 @@
 ner.py — Hebrew NER singleton using ONNX runtime.
 
 Intentionally does NOT import torch.  The model (avichr/heBERT_NER) must be
-converted to ONNX format by setup.bat before this module can be used.
+converted to ONNX format (`python -m app.setup ner`) before this module can be used.
 
 Public API
 ----------
@@ -25,18 +25,17 @@ _session = None       # onnxruntime.InferenceSession
 _tokenizer = None     # transformers.AutoTokenizer
 _label_map = None     # dict[int, str]  e.g. {0: "O", 1: "B-PER", ...}
 
-# Default label map for avichr/heBERT_NER.
-# Used as a fallback when config.json does not contain "id2label".
+# Label map of avichr/heBERT_NER, identical to "id2label" in its config.json.
+# Used as a fallback only when config.json is missing altogether.
 _DEFAULT_LABEL_MAP: "dict[int, str]" = {
-    0: "O",
-    1: "B-PER",
-    2: "I-PER",
-    3: "B-ORG",
-    4: "I-ORG",
-    5: "B-LOC",
-    6: "I-LOC",
-    7: "B-MISC",
-    8: "I-MISC",
+    0: "B_TIME",
+    1: "B_PERS",
+    2: "B_MONEY",
+    3: "B_ORG",
+    4: "B_PERCENT",
+    5: "O",
+    6: "B_LOC",
+    7: "B_DATE",
 }
 
 
@@ -47,7 +46,7 @@ _DEFAULT_LABEL_MAP: "dict[int, str]" = {
 def load_ner_model(models_dir: str) -> None:
     """Load the heBERT_NER ONNX model.
 
-    Expects the directory structure produced by setup.bat::
+    Expects the directory structure produced by `python -m app.setup ner`::
 
         <models_dir>/
         └── heBERT_NER_onnx/
@@ -58,7 +57,9 @@ def load_ner_model(models_dir: str) -> None:
             └── ...
 
     Raises FileNotFoundError with an actionable message if the directory or
-    model file is missing (i.e. setup.bat has not been run yet).
+    model file is missing (i.e. the models folder was not copied / built yet).
+    Raises ValueError if config.json exists but has no labels: without them
+    every token would be labelled "O" and no entity would ever be found.
 
     This function is safe to call multiple times — subsequent calls are no-ops.
     """
@@ -72,15 +73,39 @@ def load_ner_model(models_dir: str) -> None:
     if not os.path.isdir(onnx_path):
         raise FileNotFoundError(
             f"NER model directory not found: {onnx_path}\n"
-            "Please run setup.bat to convert the heBERT_NER model to ONNX format."
+            "Copy the 'models' folder from the release ZIP into the project folder.\n"
+            "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
         )
 
     model_file = os.path.join(onnx_path, "model.onnx")
     if not os.path.isfile(model_file):
         raise FileNotFoundError(
             f"ONNX model file not found: {model_file}\n"
-            "Please run setup.bat to convert the heBERT_NER model to ONNX format."
+            "Copy the 'models' folder from the release ZIP into the project folder.\n"
+            "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
         )
+
+    # Load label map from config.json. This runs before _session is assigned so
+    # a bad config can never leave is_model_loaded() True without usable labels.
+    config_file = os.path.join(onnx_path, "config.json")
+    if os.path.isfile(config_file):
+        with open(config_file, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        raw_id2label = cfg.get("id2label")
+        if not raw_id2label:
+            raise ValueError(
+                f"config.json has no 'id2label' labels: {config_file}\n"
+                "Copy the 'models' folder from the release ZIP into the project folder.\n"
+                "Developers: run `uv sync --extra setup` and then `uv run python -m app.setup ner`."
+            )
+        # config.json stores keys as strings; convert to int
+        _label_map = {int(k): v for k, v in raw_id2label.items()}
+    else:
+        logger.warning(
+            "config.json not found in %s — using default heBERT_NER label map.",
+            onnx_path,
+        )
+        _label_map = dict(_DEFAULT_LABEL_MAP)
 
     # Load tokenizer (transformers — CPU only, no torch required for tokenisation)
     from transformers import AutoTokenizer  # noqa: PLC0415
@@ -98,21 +123,6 @@ def load_ner_model(models_dir: str) -> None:
     _so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     _session = ort.InferenceSession(model_file, sess_options=_so)
 
-    # Load label map from config.json
-    config_file = os.path.join(onnx_path, "config.json")
-    if os.path.isfile(config_file):
-        with open(config_file, "r", encoding="utf-8") as fh:
-            cfg = json.load(fh)
-        raw_id2label = cfg.get("id2label", {})
-        # config.json stores keys as strings; convert to int
-        _label_map = {int(k): v for k, v in raw_id2label.items()}
-    else:
-        logger.warning(
-            "config.json not found in %s — using default heBERT_NER label map.",
-            onnx_path,
-        )
-        _label_map = dict(_DEFAULT_LABEL_MAP)
-
     logger.info("NER model loaded from %s", onnx_path)
 
 
@@ -125,25 +135,24 @@ def is_model_loaded() -> bool:
 # Inference
 # ---------------------------------------------------------------------------
 
-# Sliding-window scan parameters. 800 Hebrew chars stay well under the
-# model's 512-token limit (~1.5-2.5 subwords per word); the 150-char
-# overlap must exceed the longest expected entity so nothing is ever cut.
-_WINDOW_CHARS = 800
-_OVERLAP_CHARS = 150
+# Measured with scripts/eval_ner.py. The overlap must exceed the longest
+# entity; the shifted views catch names that sit near a window edge.
+_WINDOW_CHARS = 400
+_OVERLAP_CHARS = min(150, _WINDOW_CHARS // 3)
+_VIEW_OFFSETS = (0, _WINDOW_CHARS // 3, 2 * _WINDOW_CHARS // 3)
 
 
 def extract_entities(text: str) -> "list[dict]":
-    """Run Hebrew NER on *text* and return a list of entity dicts.
+    """Run Hebrew NER on *text* once per view in _VIEW_OFFSETS and unite the entities.
 
-    Text longer than _WINDOW_CHARS is scanned in overlapping windows so the
-    model's 512-token limit never silently drops the tail of a document.
-    Entity offsets are always relative to the full *text*.
+    Spans from different views may overlap (see patterns.kept_entity_spans).
+    Entity offsets are relative to the full *text*.
 
     Each dict has the keys::
 
         {
             "text":  str,          # the original entity text
-            "label": str,          # "PER" | "ORG" | "LOC" | "MISC"
+            "label": str,          # "PER" | "ORG"
             "start": int,          # character offset in *text*
             "end":   int,          # character offset (exclusive)
         }
@@ -155,40 +164,54 @@ def extract_entities(text: str) -> "list[dict]":
             "NER model is not loaded. Call load_ner_model(models_dir) first."
         )
 
-    if len(text) <= _WINDOW_CHARS:
-        return _extract_entities_window(text)
-
-    stride = _WINDOW_CHARS - _OVERLAP_CHARS
+    memo: "dict[str, list[dict]]" = {}
     entities: "list[dict]" = []
-    seen_spans: "set[tuple[int, int, str]]" = set()
-
-    window_start = 0
-    while window_start < len(text):
-        window_text = text[window_start:window_start + _WINDOW_CHARS]
-        is_last_window = window_start + _WINDOW_CHARS >= len(text)
-
-        for ent in _extract_entities_window(window_text):
-            # Entities starting inside the overlap zone belong to the NEXT
-            # window, which sees them in full (overlap > any entity length).
-            if not is_last_window and ent["start"] >= stride:
-                continue
-            g_start = window_start + ent["start"]
-            g_end = window_start + ent["end"]
-            key = (g_start, g_end, ent["label"])
-            if key in seen_spans:
-                continue
-            seen_spans.add(key)
-            entities.append(
-                {"text": ent["text"], "label": ent["label"],
-                 "start": g_start, "end": g_end}
-            )
-
-        if is_last_window:
-            break
-        window_start += stride
-
-    entities.sort(key=lambda e: e["start"])
+    seen: "set[tuple[int, int, str]]" = set()
+    for offset in _VIEW_OFFSETS:
+        for ent in _scan_view(text, offset, memo):
+            key = (ent["start"], ent["end"], ent["label"])
+            if key not in seen:
+                seen.add(key)
+                entities.append(ent)
+    entities.sort(key=lambda e: (e["start"], e["end"]))
     return entities
+
+
+def _view_windows(text_len: int, offset: int) -> "list[tuple[int, int]]":
+    """[start, end) windows of one tiling shifted by *offset*."""
+    stride = _WINDOW_CHARS - _OVERLAP_CHARS
+    if offset == 0 or offset >= text_len:
+        starts, ends = [0], [_WINDOW_CHARS]
+    else:
+        starts, ends = [0, offset], [offset + _OVERLAP_CHARS, offset + _WINDOW_CHARS]
+    while ends[-1] < text_len:
+        starts.append(starts[-1] + stride)
+        ends.append(starts[-1] + _WINDOW_CHARS)
+    return list(zip(starts, ends))
+
+
+def _scan_view(
+    text: str, offset: int, memo: "dict[str, list[dict]] | None" = None
+) -> "list[dict]":
+    """Entities of one tiling in full-text offsets; an entity starting in an
+    overlap belongs to the next window, which sees it in full."""
+    memo = {} if memo is None else memo
+    windows = _view_windows(len(text), offset)
+    out: "list[dict]" = []
+    for i, (ws, we) in enumerate(windows):
+        is_last = we >= len(text)
+        window_text = text[ws:we]
+        if window_text not in memo:
+            memo[window_text] = _extract_entities_window(window_text)
+        for ent in memo[window_text]:
+            g_start = ws + ent["start"]
+            if not is_last and g_start >= windows[i + 1][0]:
+                continue
+            out.append({"text": ent["text"], "label": ent["label"],
+                        "start": g_start, "end": ws + ent["end"]})
+        if is_last:
+            break
+    return out
 
 
 def _extract_entities_window(text: str) -> "list[dict]":
