@@ -1,5 +1,6 @@
 # LlamaIndex Query Workflow.
 from llama_index.core.workflow import Workflow, StartEvent, StopEvent, step, Context, Event
+from llama_index.core.llms import ChatMessage
 from llama_index.llms.anthropic import Anthropic as LlamaAnthropic
 from typing import Union
 import asyncio
@@ -13,7 +14,7 @@ from app.deidentification.reid_map import reidentify_text, load as load_reid_map
 from app.prompts.qa import (
     SUMMARIZE_PROMPT, FIND_SPECIFIC_PROMPT, CHECK_DOMAIN_PROMPT,
     COMPARE_PROGRESS_PROMPT, PROGRESS_TREND_PROMPT, FAMILY_A_PROMPT,
-    GOALS_PROGRESS_PROMPT, COMPARE_DOCUMENTS_PROMPT,
+    GOALS_PROGRESS_PROMPT, COMPARE_DOCUMENTS_PROMPT, QA_SYSTEM_BASE,
     NO_RESULTS_MESSAGE, ERROR_MESSAGE, CANT_UNDERSTAND_MESSAGE,
     REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING
 )
@@ -130,8 +131,12 @@ class QueryWorkflow(Workflow):
                 )
 
             logger.info(f"Calling LLM for intent={params.intent}")
-            response = await self._llm.acomplete(prompt)
-            answer = response.text.strip()
+            # acomplete sends system="" which the API now rejects; send the base as the system message.
+            response = await self._llm.achat([
+                ChatMessage(role="system", content=QA_SYSTEM_BASE),
+                ChatMessage(role="user", content=prompt.removeprefix(QA_SYSTEM_BASE).strip()),
+            ])
+            answer = (response.message.content or "").strip()
             if not answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
             if (response.raw or {}).get("stop_reason") == "max_tokens":

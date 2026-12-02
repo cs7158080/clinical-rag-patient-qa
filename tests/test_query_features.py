@@ -65,8 +65,8 @@ def _workflow_with_stub_llm(answer="תשובה"):
     )
     wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
     wf._llm = MagicMock()
-    wf._llm.acomplete = AsyncMock(
-        return_value=SimpleNamespace(text=answer, raw={"stop_reason": "end_turn"}))
+    wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
+        message=SimpleNamespace(content=answer), raw={"stop_reason": "end_turn"}))
     return wf
 
 
@@ -79,7 +79,21 @@ def _prompt_sent(params, chunks, source_table):
         params=params,
     )
     asyncio.run(wf.generate_step(ctx, ev))
-    return wf._llm.acomplete.call_args.args[0]
+    system, user = wf._llm.achat.call_args.args[0]
+    return system.content + "\n" + user.content
+
+
+def test_generation_sends_non_empty_system_message():
+    wf = _workflow_with_stub_llm()
+    ctx = MagicMock()
+    ctx.store.get = AsyncMock(return_value="שאלה")
+    ev = RetrievalResultEvent(
+        result=RetrievalResult(chunks=["c"], source_table="treatment_goals", count=1),
+        params=QueryParams(_PID, "goals_progress"))
+    asyncio.run(wf.generate_step(ctx, ev))
+    system, user = wf._llm.achat.call_args.args[0]
+    assert system.role == "system" and system.content == prompts.QA_SYSTEM_BASE
+    assert user.role == "user" and user.content and not user.content.startswith(prompts.QA_SYSTEM_BASE)
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +158,7 @@ def test_age_question_never_calls_the_llm(db_path, monkeypatch):
 
     answer = asyncio.run(ask())
     assert answer.startswith("הילד בן 4 שנים")
-    wf._llm.acomplete.assert_not_called()
+    wf._llm.achat.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
