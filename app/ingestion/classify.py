@@ -1,5 +1,5 @@
 """
-classify.py — document type from the filename only (PLAN.md items 1–5, 3-X).
+classify.py — document type from the filename only.
 
 A type phrase may appear anywhere in the name. Phrases are whole and never
 overlap across types, so the order of checks does not matter. The caller
@@ -9,7 +9,7 @@ decides what to do with zero matches (ignored) or several types (blocked).
 import os
 import re
 
-# Template type -> phrases that identify it (T1 decisions 1-א/ב/ג).
+# Template type -> phrases that identify it.
 TYPE_PHRASES: dict[str, tuple[str, ...]] = {
     "diagnosis": ("אבחון",),
     "clinic_visit_summary": ("סיכום טיפול", "בקשה להמשך טיפול", "סיכום ביניים"),

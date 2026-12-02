@@ -25,7 +25,7 @@ def env(tmp_path, db_path, monkeypatch):
     from app.deidentification import validation
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     monkeypatch.setattr(pipeline, "get_cohere_embedding", lambda text, key, model: [0.0])
     index = SimpleNamespace(upserted=[], deleted=[])
     monkeypatch.setattr(pipeline, "upsert_vectors",

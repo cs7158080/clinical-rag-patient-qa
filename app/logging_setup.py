@@ -1,16 +1,5 @@
 """
 logging_setup.py — Configures the root logger for the clinical RAG system.
-
-Usage:
-    from app.config import get_config
-    from app.logging_setup import setup_logging
-
-    cfg = get_config()
-    setup_logging(cfg)
-
-After this call every module can use:
-    import logging
-    logger = logging.getLogger(__name__)
 """
 
 import logging

@@ -11,9 +11,10 @@ callers are expected to supply the db_path directly.
 
 import logging
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Iterator, Optional
+from typing import Optional
 
 from app.storage.models import (
     DomainFinding,
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS patient_metadata (
 # ---------------------------------------------------------------------------
 
 @contextmanager
-def transaction(db_path: str) -> Iterator[sqlite3.Connection]:
+def transaction(db_path: str) -> Generator[sqlite3.Connection, None, None]:
     """One SQLite transaction: committed when the block ends, rolled back on any error."""
     conn = sqlite3.connect(db_path)
     try:
@@ -101,7 +102,9 @@ def transaction(db_path: str) -> Iterator[sqlite3.Connection]:
 
 
 @contextmanager
-def _connection(db_path: str, conn: Optional[sqlite3.Connection]) -> Iterator[sqlite3.Connection]:
+def _connection(
+    db_path: str, conn: Optional[sqlite3.Connection]
+) -> Generator[sqlite3.Connection, None, None]:
     """*conn* when given (the caller's transaction commits), else a transaction of its own."""
     if conn is not None:
         yield conn
