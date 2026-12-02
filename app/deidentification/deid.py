@@ -51,10 +51,7 @@ def deidentify_text(
     1. Hebrew NER — detects PER (persons) and ORG (institutions) entities on
        the RAW text, so offsets are valid and the model never sees tokens.
        Skipped if NER model is not loaded.
-    2. Patient name replacement — deterministic: every full form (folder name
-       + header name) → the patient token, then each word (≥2 chars) of every
-       form → its own token. Whole word + one optional prefix letter
-       (`value_regex`), so a name never matches inside another word.
+    2. Patient name replacement — full forms → patient token, each word → own token.
     3. Regex replacement — national ID (9-digit), phone, email.
 
     Parameters
@@ -66,10 +63,7 @@ def deidentify_text(
                           itself; deduplication is not required here.
     reid_map:             Mutable re-id map dict; updated in-place.
     source_path:          Source file path — used only in log messages (no PII).
-    ner_found:            Optional set; every NER-found value is added to it, so
-                          the caller can keep those values in the sweep (N5
-                          skips only patient name words, never a name NER
-                          actually found in this file).
+    ner_found:            Optional set that collects every NER-found value.
 
     Returns
     -------
@@ -91,9 +85,6 @@ def deidentify_text(
             )
             entities = []
 
-        # Guards (word-aligned, acronym, never-replace list, line-break split)
-        # shared with the Pass 2 re-scan. Replace from the end so earlier
-        # offsets stay valid.
         for entity in reversed(kept_entity_spans(text, entities)):
             entity_text = entity["text"]
             entity_label = entity["label"]
@@ -117,35 +108,26 @@ def deidentify_text(
 
             if ner_found is not None:
                 ner_found.add(entity_text)
-            # Replace the specific span (offset-based, last span first)
             text = text[:start] + token + text[end:]
 
     # ------------------------------------------------------------------
-    # Step 2 — deterministic patient-name replacement (item 6)
+    # Step 2 — deterministic patient-name replacement
     # ------------------------------------------------------------------
     forms = [patient_folder_name] + list(name_variants)
-    # Full forms (two words or more) → the patient token, longest first.
     full_forms = sorted(
         {f.strip() for f in forms if f and len(f.split()) >= 2}, key=len, reverse=True
     )
     for form in full_forms:
         text = value_regex(form).sub(lambda m: m.group(1) + patient_token, text)
 
-    # Each word of every form (first / last name alone) — clinical notes
-    # usually use the first name, which NER catches only sometimes. Each word
-    # gets its own token so re-identification restores the exact original
-    # text. These words are replaced only in this patient's own files (N5):
-    # the global sweep skips other patients' name words.
+    # Own token per word so re-identification restores the exact text.
     for word in sorted(name_words(forms), key=len, reverse=True):
         word_token = add_entity(reid_map, "PERSON", word)
         text = value_regex(word).sub(lambda m, t=word_token: m.group(1) + t, text)
 
     # ------------------------------------------------------------------
-    # Step 3 — regex-based PII replacement
-    # Tokens are masked first (K5): their 64-hex content holds digit runs the
-    # phone / ID regexes would match, splicing a new token inside a token.
-    # Each token becomes one private-use character (not a word char, not a
-    # digit); tokens minted here are masked too, then all are restored.
+    # Step 3 — regex-based PII replacement. Tokens are masked first: their
+    # hex holds digit runs the phone / ID regexes would match.
     # ------------------------------------------------------------------
     text, tokens = _mask_tokens(text)
 
@@ -162,7 +144,7 @@ def deidentify_text(
     return _unmask_tokens(text, tokens)
 
 
-# Supplementary Private Use Area-A: one character per masked token.
+# One Supplementary Private Use Area-A character per masked token.
 _MASK_BASE = 0xF0000
 _MASK_CHARS = re.compile("[\U000F0000-\U000FFFFD]")
 _TOKEN_RE = re.compile(TOKEN_REGEX)
@@ -170,7 +152,7 @@ _TOKEN_RE = re.compile(TOKEN_REGEX)
 
 def _mask_tokens(text: str) -> "tuple[str, list[str]]":
     """Replace every token by one mask character; return (text, tokens)."""
-    text = _MASK_CHARS.sub("", text)    # never in real documents; keeps masks unambiguous
+    text = _MASK_CHARS.sub("", text)
     tokens: "list[str]" = []
 
     def _mask(match: re.Match) -> str:
@@ -190,10 +172,9 @@ def sweep_reid_values(
     """Final deterministic sweep — replace any known re-id map value still
     present in *text* with its token.
 
-    Mirrors the Pass 2 reid_map check exactly (same `value_regex` matcher: a
-    whole word with one optional prefix letter, never a fragment inside a
-    word), so a value that would fail validation is replaced instead of
-    blocking the file. Handles
+    Mirrors the Pass 2 reid_map check exactly (same `value_regex` matcher),
+    so a value that would fail validation is replaced instead of blocking the
+    file. Handles
     names NER caught in one block but missed in another. Longer values are
     replaced first so full names win over their component words. Values that
     are short or purely ASCII-alphanumeric are skipped
@@ -201,9 +182,8 @@ def sweep_reid_values(
     regexes, and such values could otherwise match inside token hex strings
     and corrupt them.
 
-    *skip_values* are left alone: single words of OTHER patients' names (N5) —
-    they are replaced only in their own patient's files (`אלי` is also
-    "to me"). Pass 2 must get the same set.
+    *skip_values* (other patients' name words) are left alone; Pass 2 must get
+    the same set.
 
     The PERSON_ prefix is safe for any entity type — re-identification
     resolves tokens by hash, not by prefix.
@@ -219,17 +199,11 @@ def sweep_reid_values(
 
 
 # ---------------------------------------------------------------------------
-# Patient name forms (item 6)
+# Patient name forms
 # ---------------------------------------------------------------------------
 
 def collect_name_variants(patient_folder_name: str, header_name: "str | None") -> "list[str]":
-    """The patient's name forms: the folder name, then the header `שם:` value.
-
-    Both sources are always used, even when they disagree completely — a
-    mismatch never blocks the file (item 6: misfiled-document detection is
-    dropped on purpose). The filename is not a name source. Deduplicated,
-    folder name first; empty list when the folder name is empty.
-    """
+    """Folder name, then the header `שם:` value — both always, never a conflict."""
     if not patient_folder_name or not patient_folder_name.strip():
         return []
     forms = [patient_folder_name.strip()]
@@ -239,7 +213,7 @@ def collect_name_variants(patient_folder_name: str, header_name: "str | None") -
 
 
 def name_words(names: "list[str] | set[str]") -> "set[str]":
-    """Single words (≥2 chars, edge punctuation stripped) of the given name forms."""
+    """Words of at least two characters in the given names."""
     words: "set[str]" = set()
     for name in names:
         for word in (name or "").split():

@@ -138,11 +138,7 @@ def _iso_date(value: Optional[str]) -> Optional[date]:
 
 
 def _other_patient_name_words(file_path: str, patient_folder_name: str) -> "set[str]":
-    """Single name words of the other patients in this file's patients root (N5).
-
-    Patients are the sibling folders of the file's patient folder; only folder
-    names are read, never their files.
-    """
+    """Name words of the sibling patient folders (folder names only)."""
     root = os.path.dirname(os.path.dirname(file_path))
     try:
         folders = [
@@ -298,12 +294,10 @@ class IngestionWorkflow(Workflow):
         patient_folder_name = ev.parsed_data["patient_folder_name"]
         file_path = ev.parsed_data["file_path"]
 
-        # Name forms: folder + header `שם:` — never blocks (item 6).
         header_name = ev.parsed_data.get("header", {}).get("name")
         variants = collect_name_variants(patient_folder_name, header_name)
 
-        # N5: single words of OTHER patients' names are replaced only in their
-        # own files — the global sweep and the Pass 2 known-value check skip them.
+        # Other patients' name words are replaced only in their own files.
         skip_values = _other_patient_name_words(file_path, patient_folder_name) - name_words(variants)
 
         # Ensure the patient entity exists in the re-id map; the patient_id
@@ -362,8 +356,6 @@ class IngestionWorkflow(Workflow):
                 })
             deid_data["session_blocks"] = deid_sessions
 
-        # A name NER found anywhere in this file is swept in all its fields,
-        # even when it equals another patient's name word.
         skip_values = skip_values - ner_found
 
         # Final deterministic sweep — the reid map now contains everything
@@ -374,18 +366,13 @@ class IngestionWorkflow(Workflow):
         validation_result = validate_deidentified(
             _joined_text_fields(deid_data), self._reid_map, skip_values
         )
-        # N1: names the Pass 2 re-scan finds are added and replaced in every
-        # field — not a block (as measured: one re-scan, finds added). Pass 2
-        # then re-runs its regex and known-value checks without another NER
-        # pass. A span that occurs in no single field (it crossed a field join
-        # or a masked token) cannot be replaced: it is not added to the map,
-        # and the file is blocked.
+        # Re-scan finds are added and replaced, not a block; NER does not run
+        # again. A find that occurs in no single field cannot be replaced.
         texts = _all_text_values(deid_data)
         replaceable = [
             e for e in validation_result.found
             if any(value_regex(e["text"]).search(t) for t in texts)
         ]
-        # An unreplaceable find keeps the ner_rescan failure → blocked below.
         if validation_result.found and len(replaceable) == len(validation_result.found):
             for entity in replaceable:
                 add_entity(

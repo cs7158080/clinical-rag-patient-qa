@@ -11,9 +11,7 @@ validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True) 
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
-ValidationResult.found         — unreplaced NER entities (failure_type "ner_rescan");
-                                 the pipeline adds and replaces them (N1, not a block)
-                                 and re-checks with ner_rescan=False
+ValidationResult.found         — unreplaced NER entities (failure_type "ner_rescan")
 """
 
 import logging
@@ -79,12 +77,8 @@ def _check_reid_map_values(
 ) -> bool:
     """Return True (clean) if no value from the re-id map appears in *text*.
 
-    Values the sweep word-matches use the identical matcher (`value_regex`:
-    whole word + one optional prefix letter), so the gate never blocks on a
-    fragment the sweep correctly left alone. Short / ASCII-alphanumeric values
-    (which the sweep skips) are still checked as raw substrings.
-    *skip_values* (other patients' single name words, N5) are the values the
-    sweep was told to leave alone, so they are not checked here either.
+    Same matcher and *skip_values* as the sweep; values the sweep cannot
+    word-match are checked as raw substrings.
     A hit means a substitution was missed during Pass 1.
     """
     for raw_value in reid_map.values():
@@ -134,8 +128,6 @@ def _ner_rescan(text: str) -> "tuple[bool, list[dict]]":
         # Conservative: if NER fails we cannot confirm safety — treat as failure
         return False, []
 
-    # Same guards as Pass 1 (shared `kept_entity_spans`), so the validator is
-    # never stricter than the sanitizer. Tokens are already masked by the caller.
     found = [
         e for e in kept_entity_spans(text, entities)
         if not _TOKEN_PATTERN.match(e["text"])
