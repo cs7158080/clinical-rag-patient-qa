@@ -1,10 +1,5 @@
 """
 config.py — Loads config.yaml + .env and exposes a cached AppConfig singleton.
-
-Usage:
-    from app.config import get_config
-    cfg = get_config()
-    print(cfg.pinecone.index_name)
 """
 
 import os
@@ -85,15 +80,6 @@ class AppConfig:
 @lru_cache
 def get_config(config_path: str = "config.yaml", env_path: str = ".env") -> AppConfig:
     """Return the cached AppConfig singleton.
-
-    On the first call the function:
-    1. Calls load_dotenv() to populate os.environ from *env_path* (silently
-       ignored if the file does not exist — environment variables set by the
-       caller are already present in os.environ).
-    2. Reads *config_path* with yaml.safe_load.
-    3. Builds and caches an AppConfig instance.
-    4. Raises ValueError if any required environment variable is absent.
-
     Subsequent calls with the same arguments return the cached instance
     without re-reading files (functools.lru_cache). Tests reset it with
     get_config.cache_clear().

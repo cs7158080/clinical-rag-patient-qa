@@ -82,7 +82,7 @@ def test_dry_run_stops_before_storage(tmp_path, monkeypatch):
         raise AssertionError("dry run must not reach the DB or external services")
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     for name in ("get_file_hash", "get_cohere_embedding", "upsert_vectors",
                  "mark_file_ingested", "save_reid_map"):
         monkeypatch.setattr(pipeline, name, forbidden)

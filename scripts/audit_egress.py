@@ -18,7 +18,7 @@ Default        : mock — intercepted clients return fake responses (zero cost,
                  forbidden list built from the real reid_map values + patient
                  folder names. No ingestion, no generation, no writes.
 
-Requires the NER ONNX model (run setup.bat first) — the S5-2 proof depends
+Requires the NER ONNX model (`python -m app.setup ner`) — the S5-2 proof depends
 on NER catching a third-party name; without the model the audit refuses to
 run (except --real-corpus, which performs no ingestion).
 

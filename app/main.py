@@ -10,7 +10,6 @@ from app.config import get_config
 from app.logging_setup import setup_logging
 from app.storage.db import init_db
 from app.storage.pinecone_client import init_pinecone
-from app.deidentification.reid_map import load as load_reid_map
 from app.ui.gradio_app import build_app
 
 SERVER_HOST = "127.0.0.1"
@@ -21,9 +20,6 @@ logger = logging.getLogger(__name__)
 
 def create_app(config):
     """Initialise storage and build the Gradio app (shared by main() and app.desktop).
-
-    Returns (app, pinecone_ok). pinecone_ok is False when Pinecone could not be
-    reached — the app still works, but semantic search is disabled.
     """
     os.makedirs(config.data_dir, exist_ok=True)
     os.makedirs(config.logs_dir, exist_ok=True)
@@ -40,8 +36,6 @@ def create_app(config):
     except Exception as e:
         logger.warning(f"Pinecone unavailable: {e}. Semantic search will be disabled.")
         pinecone_index = None
-
-    reid_map = load_reid_map(reid_map_path)
 
     app = build_app(config, db_path, pinecone_index, reid_map_path)
     return app, pinecone_index is not None

@@ -1,14 +1,10 @@
 """
-dates.py — shared date parser for ingestion (PLAN.md items 10, 18, 20a, 20b, 20c, 21a).
+dates.py — shared date parser for ingestion
 
 Two steps:
   1. parse_date(text)   — one written date → ParsedDate (the year may be missing).
   2. resolve_dates(...) — a document-ordered sequence → real dates + Hebrew warnings
                           (inferred year, future, before treatment start).
-
-Callers decide WHICH text is a date (e.g. a line that is only a date). This module
-never searches inside free text, so "1/2 כוס" or "28/11 –" inside a sentence is
-never mistaken for a date (20c).
 """
 
 import calendar
@@ -18,8 +14,6 @@ from datetime import date
 from typing import Optional
 
 # D/M/YYYY, D/M/YY, D/M, D/M/   and   D.M.YYYY, D.M.YY
-# The separator must be the same throughout. "No year" is accepted only with "/":
-# "1.5" is far more likely a number than a date.
 _DATE_RE = re.compile(
     r"(?P<day>\d{1,2})(?P<sep>[/.])(?P<month>\d{1,2})"
     r"(?:(?P=sep)(?P<year>\d{4}|\d{2})?)?"
@@ -35,7 +29,7 @@ class ParsedDate:
     raw: str              # the text as written — used in messages so the client can find it
     day: int
     month: int
-    year: Optional[int]   # None = written without a year (20b)
+    year: Optional[int]
 
 
 @dataclass
@@ -55,7 +49,7 @@ def parse_date(text: str) -> Optional[ParsedDate]:
     Returns None when the text is not shaped like a date.
     Raises DateError when the month is not 1-12 or the day is not 1-31.
     A day past the end of its month (31/11) is accepted here; resolve_dates
-    moves it to the month's last day with a warning (item 10).
+    moves it to the month's last day with a warning.
     """
     raw = text.strip()
     m = _DATE_RE.fullmatch(raw)
@@ -80,18 +74,18 @@ def resolve_dates(
 ) -> ResolvedDates:
     """Turn a document-ordered sequence of written dates into real dates + warnings.
 
-    Missing year (20b) — reference date, in order:
+    Missing year — reference date, in order:
       1. the previous date in the sequence (written or inferred): its year, +1 when
          the month is earlier than its month (01/12/2025 → "05/01" = 2026);
       2. none → *start* (treatment start date), same rule;
       3. none → the next date in the sequence that has a year, backwards: its year,
          −1 when the month is later than its month ("14/7" before 22/07/2026 → 2026).
 
-    Dates are stored as written, never corrected (21a). Warnings: every inferred
-    year; (2) in the future; (3) before *start*.
+    Dates are stored as written, never corrected. Warnings: every inferred
+    year; in the future; before *start*.
 
     A day past the end of its month (31/11/2025, 29/2 in a non-leap year) is stored
-    as the month's last day, with a warning (item 10).
+    as the month's last day, with a warning.
 
     Raises DateError when a year is missing and no reference date exists.
     """
@@ -138,5 +132,5 @@ def _infer_year(item: ParsedDate, ref: Optional[date], following: Optional[Parse
 
 
 def _clamp_to_month(year: int, month: int, day: int) -> date:
-    """date(year, month, day), with a day past the month's end moved to its last day (item 10)."""
+    """date(year, month, day), with a day past the month's end moved to its last day."""
     return date(year, month, min(day, calendar.monthrange(year, month)[1]))

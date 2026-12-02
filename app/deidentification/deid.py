@@ -4,15 +4,16 @@ deid.py — Pass 1 de-identification orchestrator.
 Public API
 ----------
 deidentify_text(text, patient_folder_name, name_variants, reid_map, source_path) -> str
-validate_name_variants(patient_folder_name, filename, header_name) -> (list[str], bool)
+sweep_reid_values(text, reid_map, skip_values=frozenset()) -> str
+collect_name_variants(patient_folder_name, header_name) -> list[str]
+name_words(names) -> set[str]
 """
 
 import logging
 import re
 
-from .reid_map import add_entity, patient_id_from_folder  # noqa: F401 (re-export)
+from .reid_map import add_entity
 from .ner import extract_entities, is_model_loaded
-from .validation import validate_deidentified, ValidationResult  # noqa: F401 (re-export)
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,15 @@ logger = logging.getLogger(__name__)
 # Compiled regex patterns for structural PII
 # ---------------------------------------------------------------------------
 
-from .patterns import EMAIL_REGEX, NATIONAL_ID_REGEX, PHONE_REGEX  # noqa: F401 (re-export)
+from .patterns import (  # noqa: F401 (re-export)
+    EMAIL_REGEX,
+    NATIONAL_ID_REGEX,
+    PHONE_REGEX,
+    TOKEN_REGEX,
+    is_matchable_value,
+    kept_entity_spans,
+    value_regex,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -33,6 +42,7 @@ def deidentify_text(
     name_variants: "list[str]",
     reid_map: dict,
     source_path: str,
+    ner_found: "set[str] | None" = None,
 ) -> str:
     """Apply Pass 1 de-identification to *text*.
 
@@ -41,19 +51,19 @@ def deidentify_text(
     1. Hebrew NER — detects PER (persons) and ORG (institutions) entities on
        the RAW text, so offsets are valid and the model never sees tokens.
        Skipped if NER model is not loaded.
-    2. Patient name replacement — deterministic, using the folder name, all
-       accepted variants, and each single word of the folder name.
+    2. Patient name replacement — full forms → patient token, each word → own token.
     3. Regex replacement — national ID (9-digit), phone, email.
 
     Parameters
     ----------
     text:                 Raw document text (after signature-block stripping).
     patient_folder_name:  Canonical patient identifier (the folder name).
-    name_variants:        Accepted full-name strings to replace (from
-                          validate_name_variants).  May include the folder name
+    name_variants:        Name forms of this patient (from
+                          collect_name_variants).  May include the folder name
                           itself; deduplication is not required here.
     reid_map:             Mutable re-id map dict; updated in-place.
     source_path:          Source file path — used only in log messages (no PII).
+    ner_found:            Optional set that collects every NER-found value.
 
     Returns
     -------
@@ -75,36 +85,17 @@ def deidentify_text(
             )
             entities = []
 
-        # Sort by start offset descending so replacements don't shift offsets
-        entities_sorted = sorted(entities, key=lambda e: e["start"], reverse=True)
-
-        for entity in entities_sorted:
+        for entity in reversed(kept_entity_spans(text, entities)):
             entity_text = entity["text"]
             entity_label = entity["label"]
-
             start = entity["start"]
             end = entity["end"]
-
-            # Guard against model noise: a real Hebrew name has at least two
-            # characters and at least one Hebrew letter, and is word-aligned —
-            # subword fragments (e.g. "רה" inside "ואמרה") mangle regular
-            # words when their span is replaced.
-            if (
-                len(entity_text.strip()) < 2
-                or not re.search(r"[֐-׿]", entity_text)
-            ):
-                continue
-            if (start > 0 and text[start - 1].isalpha()) or (
-                end < len(text) and text[end].isalpha()
-            ):
-                continue
-
 
             if entity_label == "PER":
                 token = add_entity(reid_map, "PERSON", entity_text)
                 # Warn if this is a person who is NOT the patient
                 if token != patient_token:
-                    logger.warning(
+                    logger.info(
                         "deidentify_text: additional PER entity detected. "
                         "token=%s source=%s",
                         token,
@@ -115,66 +106,84 @@ def deidentify_text(
             else:
                 continue
 
-            # Replace the specific span (offset-based, since we sorted descending)
-            start = entity["start"]
-            end = entity["end"]
+            if ner_found is not None:
+                ner_found.add(entity_text)
             text = text[:start] + token + text[end:]
 
     # ------------------------------------------------------------------
     # Step 2 — deterministic patient-name replacement
     # ------------------------------------------------------------------
-    for variant in name_variants:
-        if not variant or not variant.strip():
-            continue
-        # Replace full-name occurrences (case-insensitive).
-        # re.escape is used so names with special regex characters are safe.
-        text = re.sub(re.escape(variant), patient_token, text, flags=re.IGNORECASE)
+    forms = [patient_folder_name] + list(name_variants)
+    full_forms = sorted(
+        {f.strip() for f in forms if f and len(f.split()) >= 2}, key=len, reverse=True
+    )
+    for form in full_forms:
+        text = value_regex(form).sub(lambda m: m.group(1) + patient_token, text)
 
-    # Each word of the canonical patient name (first / last name alone) —
-    # clinical notes usually use the first name, which NER catches only
-    # sometimes. Each word gets its own token so re-identification restores
-    # the exact original text.
-    for word in patient_folder_name.split():
-        if len(word) < 2:
-            continue
+    # Own token per word so re-identification restores the exact text.
+    for word in sorted(name_words(forms), key=len, reverse=True):
         word_token = add_entity(reid_map, "PERSON", word)
-        text = re.sub(rf"\b{re.escape(word)}\b", word_token, text)
+        text = value_regex(word).sub(lambda m, t=word_token: m.group(1) + t, text)
 
     # ------------------------------------------------------------------
-    # Step 3 — regex-based PII replacement
+    # Step 3 — regex-based PII replacement. Tokens are masked first: their
+    # hex holds digit runs the phone / ID regexes would match.
     # ------------------------------------------------------------------
-    # National ID (9-digit sequences)
-    def _replace_national_id(match: re.Match) -> str:
-        return add_entity(reid_map, "ID", match.group(0))
+    text, tokens = _mask_tokens(text)
 
-    text = re.sub(NATIONAL_ID_REGEX, _replace_national_id, text)
+    def _replacer(entity_type: str):
+        def _replace(match: re.Match) -> str:
+            tokens.append(add_entity(reid_map, entity_type, match.group(0)))
+            return chr(_MASK_BASE + len(tokens) - 1)
+        return _replace
 
-    # Phone numbers
-    def _replace_phone(match: re.Match) -> str:
-        return add_entity(reid_map, "PHONE", match.group(0))
+    text = re.sub(NATIONAL_ID_REGEX, _replacer("ID"), text)
+    text = re.sub(PHONE_REGEX, _replacer("PHONE"), text)
+    text = re.sub(EMAIL_REGEX, _replacer("EMAIL"), text)
 
-    text = re.sub(PHONE_REGEX, _replace_phone, text)
-
-    # Email addresses
-    def _replace_email(match: re.Match) -> str:
-        return add_entity(reid_map, "EMAIL", match.group(0))
-
-    text = re.sub(EMAIL_REGEX, _replace_email, text)
-
-    return text
+    return _unmask_tokens(text, tokens)
 
 
-def sweep_reid_values(text: str, reid_map: dict) -> str:
+# One Supplementary Private Use Area-A character per masked token.
+_MASK_BASE = 0xF0000
+_MASK_CHARS = re.compile("[\U000F0000-\U000FFFFD]")
+_TOKEN_RE = re.compile(TOKEN_REGEX)
+
+
+def _mask_tokens(text: str) -> "tuple[str, list[str]]":
+    """Replace every token by one mask character; return (text, tokens)."""
+    text = _MASK_CHARS.sub("", text)
+    tokens: "list[str]" = []
+
+    def _mask(match: re.Match) -> str:
+        tokens.append(match.group(0))
+        return chr(_MASK_BASE + len(tokens) - 1)
+
+    return _TOKEN_RE.sub(_mask, text), tokens
+
+
+def _unmask_tokens(text: str, tokens: "list[str]") -> str:
+    return _MASK_CHARS.sub(lambda m: tokens[ord(m.group(0)) - _MASK_BASE], text)
+
+
+def sweep_reid_values(
+    text: str, reid_map: dict, skip_values: "frozenset[str] | set[str]" = frozenset()
+) -> str:
     """Final deterministic sweep — replace any known re-id map value still
     present in *text* with its token.
 
-    Mirrors the Pass 2 reid_map substring check exactly, so a value that
-    would fail validation is replaced instead of blocking the file. Handles
+    Mirrors the Pass 2 reid_map check exactly (same `value_regex` matcher),
+    so a value that would fail validation is replaced instead of blocking the
+    file. Handles
     names NER caught in one block but missed in another. Longer values are
     replaced first so full names win over their component words. Values that
-    are short or purely ASCII-alphanumeric are skipped: digits/IDs are already
-    handled by the structural regexes, and such values could otherwise match
-    inside token hex strings and corrupt them.
+    are short or purely ASCII-alphanumeric are skipped
+    (`is_matchable_value`): digits/IDs are already handled by the structural
+    regexes, and such values could otherwise match inside token hex strings
+    and corrupt them.
+
+    *skip_values* (other patients' name words) are left alone; Pass 2 must get
+    the same set.
 
     The PERSON_ prefix is safe for any entity type — re-identification
     resolves tokens by hash, not by prefix.
@@ -182,145 +191,33 @@ def sweep_reid_values(text: str, reid_map: dict) -> str:
     for hash_hex, value in sorted(
         reid_map.items(), key=lambda kv: len(kv[1] or ""), reverse=True
     ):
-        if not value or len(value) < 2 or re.fullmatch(r"[0-9A-Za-z_]+", value):
+        if not is_matchable_value(value) or value in skip_values:
             continue
-        if value in text:
-            text = text.replace(value, f"PERSON_{hash_hex}")
+        token = f"PERSON_{hash_hex}"
+        text = value_regex(value).sub(lambda m: m.group(1) + token, text)
     return text
 
 
 # ---------------------------------------------------------------------------
-# Name variant validation
+# Patient name forms
 # ---------------------------------------------------------------------------
 
-def validate_name_variants(
-    patient_folder_name: str,
-    filename: str,
-    header_name: "str | None",
-) -> "tuple[list[str], bool]":
-    """Validate and collect patient name variants from the three sources.
-
-    The canonical last name is the last whitespace-separated word of
-    *patient_folder_name*.  A source is accepted only if its own last word
-    matches the canonical last name (case-insensitive).  A different last name
-    is treated as a conflict.
-
-    Parameters
-    ----------
-    patient_folder_name:
-        The patient's folder name — the canonical source (source 1).
-    filename:
-        The document filename (without path, with or without .docx extension).
-        The name is assumed to be the suffix after the last run of whitespace
-        before the extension.  E.g. "אבחון בנות יוסי כהן.docx" → "יוסי כהן".
-    header_name:
-        The value of the שם field from the document header (source 3), or None.
-
-    Returns
-    -------
-    (valid_variants, had_conflict)
-        valid_variants:  Deduplicated list of accepted full-name strings, always
-                         including *patient_folder_name* as the first entry.
-                         Empty list if a conflict was detected.
-        had_conflict:    True if any source carried a different last name.
-    """
+def collect_name_variants(patient_folder_name: str, header_name: "str | None") -> "list[str]":
+    """Folder name, then the header `שם:` value — both always, never a conflict."""
     if not patient_folder_name or not patient_folder_name.strip():
-        return ([], False)
-
-    canonical_name = patient_folder_name.strip()
-    canonical_last = canonical_name.split()[-1].lower()
-
-    # Collect raw candidates (source 2 and source 3)
-    candidates: "list[str]" = []
-
-    # Source 2 — filename
-    name_from_filename = _extract_name_from_filename(filename)
-    if name_from_filename:
-        candidates.append(name_from_filename)
-
-    # Source 3 — header שם field
-    if header_name and header_name.strip():
-        candidates.append(header_name.strip())
-
-    # Validate each candidate against the canonical last name
-    valid: "list[str]" = []
-    for candidate in candidates:
-        words = candidate.split()
-        if not words:
-            continue
-        candidate_last = words[-1].lower()
-        if candidate_last != canonical_last:
-            # Conflict: different last name found
-            logger.error(
-                "validate_name_variants: last-name conflict detected. "
-                "Ingestion must be stopped. (conflict details not logged per privacy policy)"
-            )
-            return ([], True)
-        # Same last name — accept variant (only if it is a full name, i.e. ≥ 2 words)
-        if len(words) >= 2:
-            valid.append(candidate)
-
-    # Build deduplicated list: canonical name always first
-    seen: "set[str]" = set()
-    result: "list[str]" = []
-
-    def _add(name: str) -> None:
-        key = name.lower()
-        if key not in seen:
-            seen.add(key)
-            result.append(name)
-
-    _add(canonical_name)
-    for v in valid:
-        _add(v)
-
-    return (result, False)
+        return []
+    forms = [patient_folder_name.strip()]
+    if header_name and header_name.strip() and header_name.strip() not in forms:
+        forms.append(header_name.strip())
+    return forms
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-def _extract_name_from_filename(filename: str) -> "str | None":
-    """Extract the name suffix from a document filename.
-
-    Strategy: strip the .docx extension (if present), then return the last
-    token after the last run of whitespace.  If the result looks like a full
-    name (≥ 2 words) it is returned; otherwise the remainder after the last
-    space is returned so the caller can validate.
-
-    Examples
-    --------
-    "אבחון בנות יוסי כהן.docx"          → "יוסי כהן"
-    "סיכום ביקור 3 יוסי כהן.docx"       → "יוסי כהן"
-    "תוכנית טיפול הדרכתי יוסי כהן.docx" → "יוסי כהן"
-    """
-    if not filename or not filename.strip():
-        return None
-
-    name = filename.strip()
-
-    # Strip .docx extension (case-insensitive)
-    if name.lower().endswith(".docx"):
-        name = name[:-5].strip()
-
-    if not name:
-        return None
-
-    # The template prefixes end before the patient name.  We identify the name
-    # as the last one or two tokens that look like a name (contain only letters/
-    # Unicode word chars, no digits).  A simple heuristic: split on whitespace
-    # and walk backwards collecting non-numeric tokens until a numeric token or
-    # a known keyword is encountered.
-    tokens = name.split()
-    name_tokens: "list[str]" = []
-    for token in reversed(tokens):
-        # Stop at pure-digit tokens (e.g. visit numbers like "3")
-        if token.isdigit():
-            break
-        name_tokens.insert(0, token)
-
-    if not name_tokens:
-        return None
-
-    return " ".join(name_tokens)
+def name_words(names: "list[str] | set[str]") -> "set[str]":
+    """Words of at least two characters in the given names."""
+    words: "set[str]" = set()
+    for name in names:
+        for word in (name or "").split():
+            word = word.strip(".,;:()-")
+            if len(word) >= 2:
+                words.add(word)
+    return words
