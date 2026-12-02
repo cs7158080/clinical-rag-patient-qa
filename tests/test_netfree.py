@@ -89,7 +89,7 @@ def ingest(tmp_path, db_path, monkeypatch):
     from app.deidentification import validation
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
-    monkeypatch.setattr(validation, "_check_ner_rescan", lambda text: True)
+    monkeypatch.setattr(validation, "_ner_rescan", lambda text: (True, []))
     upserted = []
     monkeypatch.setattr(pipeline, "upsert_vectors", lambda idx, v: upserted.extend(v))
     folder = tmp_path / "patients" / _PATIENT
