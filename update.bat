@@ -24,7 +24,8 @@ set "PY=%ROOT%.venv\Scripts\python.exe"
 if not exist "%PY%" (
     echo ERROR: %PY% not found - this folder was never set up. Run setup.bat instead.
     pause
-    exit /b 1
+    set "RC=1"
+    goto done
 )
 if /i "%~1"=="/rollback" goto rollback
 
@@ -40,7 +41,8 @@ echo.
 echo Update complete.
 "%PY%" -m app.updater notify ok
 pause
-exit /b 0
+set "RC=0"
+goto done
 
 :setup_failed
 echo.
@@ -51,7 +53,8 @@ call "%ROOT%setup.bat" /quiet
 if errorlevel 1 echo WARNING: setup of the restored version failed too - see the messages above.
 "%PY%" -m app.updater notify rolledback
 pause
-exit /b 1
+set "RC=1"
+goto done
 
 :rollback
 echo Restoring the version saved by the last update...
@@ -61,7 +64,8 @@ call "%ROOT%setup.bat" /quiet
 if errorlevel 1 goto failed
 "%PY%" -m app.updater notify rollback_ok
 pause
-exit /b 0
+set "RC=0"
+goto done
 
 :restore_failed
 echo.
@@ -71,4 +75,9 @@ echo.
 echo Update did not complete. See the message above.
 "%PY%" -m app.updater notify failed
 pause
-exit /b 1
+set "RC=1"
+goto done
+
+:done
+rem Leave the batch context first, then delete this temp copy and return its exit code.
+(goto) 2>nul & del "%~f0" & exit /b %RC%
