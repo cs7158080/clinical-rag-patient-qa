@@ -61,6 +61,7 @@ from app.storage.models import (
     TreatmentGoalsChunk,
     TreatmentSessionChunk,
 )
+from app.netfree import RETRY_LOAD, is_netfree_block, netfree_message
 from app.storage.pinecone_client import delete_vectors, get_cohere_embedding, upsert_vectors
 from app.ingestion.adapter_a import parse_family_a
 from app.ingestion.classify import TYPE_LABELS, classify_filename
@@ -556,37 +557,45 @@ class IngestionWorkflow(Workflow):
     @step
     async def embed_step(
         self, ctx: Context, ev: TreatmentEmbedEvent
-    ) -> EmbeddedEvent:
+    ) -> Union[EmbeddedEvent, StopEvent]:
         """Produce Cohere embeddings for all goals rows and session blocks."""
         data = ev.parsed_data
         patient_id: str = data["patient_id"]
         config = self._config
 
         goals_embedded: list[dict] = []
-        for row in data.get("goals_rows", []):
-            vector = get_cohere_embedding(
-                row["goals_text"], config.cohere_api_key, config.cohere.model
-            )
-            pinecone_id = f"{patient_id}_goals_{row['session_date']}"
-            goals_embedded.append({
-                "session_date": row["session_date"],
-                "goals_text": row["goals_text"],
-                "vector": vector,
-                "pinecone_id": pinecone_id,
-            })
-
         sessions_embedded: list[dict] = []
-        for block in data.get("session_blocks", []):
-            vector = get_cohere_embedding(
-                block["session_text"], config.cohere_api_key, config.cohere.model
-            )
-            pinecone_id = f"{patient_id}_session_{block['session_date']}"
-            sessions_embedded.append({
-                "session_date": block["session_date"],
-                "session_text": block["session_text"],
-                "vector": vector,
-                "pinecone_id": pinecone_id,
-            })
+        try:
+            for row in data.get("goals_rows", []):
+                vector = get_cohere_embedding(
+                    row["goals_text"], config.cohere_api_key, config.cohere.model
+                )
+                pinecone_id = f"{patient_id}_goals_{row['session_date']}"
+                goals_embedded.append({
+                    "session_date": row["session_date"],
+                    "goals_text": row["goals_text"],
+                    "vector": vector,
+                    "pinecone_id": pinecone_id,
+                })
+
+            for block in data.get("session_blocks", []):
+                vector = get_cohere_embedding(
+                    block["session_text"], config.cohere_api_key, config.cohere.model
+                )
+                pinecone_id = f"{patient_id}_session_{block['session_date']}"
+                sessions_embedded.append({
+                    "session_date": block["session_date"],
+                    "session_text": block["session_text"],
+                    "vector": vector,
+                    "pinecone_id": pinecone_id,
+                })
+        except Exception as exc:
+            # K7: NetFree filter block → W2 Hebrew message (the report line names the file).
+            # Anything else keeps the generic "unexpected error" path in run_ingestion.
+            if not is_netfree_block(exc):
+                raise
+            logger.error("embed_step: Cohere blocked by NetFree for %s: %s", data["file_path"], exc)
+            return StopEvent(result=IngestResult("error", netfree_message("cohere", RETRY_LOAD)))
 
         return EmbeddedEvent(
             parsed_data=data,

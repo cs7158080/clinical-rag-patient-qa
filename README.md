@@ -44,8 +44,11 @@ All patient data is de-identified before leaving the local machine. Real names a
 2. Edit `config.yaml` to set `patients_root` to the path of your patient files folder — a single path, or a YAML list of paths to scan several folders. A patient folder with the same name in more than one root is treated as the same patient.
 
 3. Double-click `setup.bat`. It installs Python and the dependencies, checks the NER model,
-   initializes the database, opens `.env` in Notepad if it is missing, and creates a
-   **"מערכת שאלות ותשובות"** shortcut on the desktop and in the Start menu.
+   initializes the database, opens `.env` in Notepad if it is missing, creates a
+   **"מערכת שאלות ותשובות"** shortcut on the desktop and in the Start menu, and schedules the
+   daily load reminder (Task Scheduler task "ClinicalQA Load Reminder", Sun–Thu at
+   `load_reminder.time` in `config.yaml`, default 08:30; a missed time pops up after the next
+   logon). The reminder appears only if no load ran that day (`data/last_load.json`).
 
    The shortcut points to the folder `setup.bat` was run from — if the project folder is
    moved, run `setup.bat` again.
@@ -71,6 +74,11 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
    to produce a ZIP that lacks the model or contains `.env`, `data/`, `logs/` or `.venv/`.
 2. **Before the session** — the client opens her own Anthropic, Cohere and Pinecone accounts
    (billed to the clinic). See the Hebrew guide, section 1.
+   **NetFree:** the client PC is filtered. Ask NetFree to allow `api.cohere.com`,
+   `api.anthropic.com` and the Pinecone hosts (`*.pinecone.io`) — the app always needs them.
+   For the install itself also `astral.sh`, `github.com` (uv and its Python), `pypi.org` and
+   `files.pythonhosted.org`; updates need only the two PyPI hosts. A blocked call shows a Hebrew
+   message naming the host to open.
 3. **At the client** (in person or remote desktop):
    1. Extract the ZIP with the destination set to `C:\` → `C:\ClinicalQA` (short path, no Hebrew).
    2. Edit `C:\ClinicalQA\config.yaml` and set `patients_root` to the clinic's patient folder(s).
@@ -80,6 +88,29 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
    5. Open the app from the desktop icon, load the files (tab "טעינת קבצים") and ask one test
       question.
    6. Show the client the Hebrew user guide, `User-Guide.html`, in the install folder.
+
+## Updating a client install
+
+1. **Build** the code-only ZIP (no model, a few MB):
+   ```
+   uv run python scripts/build_release.py --update
+   ```
+   Output: `dist/ClinicalQA-update-<date>-<commit>.zip`. A full release ZIP works too.
+2. **At the client** (remote desktop): close the app, copy the ZIP into `C:\ClinicalQA` and
+   drag it onto `update.bat` (with no ZIP given it takes the newest `ClinicalQA-*.zip` there).
+   It refuses while the app is running, shows installed → new version, backs up the code it
+   replaces plus `data/` to `backups/<timestamp>/` (last 3 kept), replaces the code
+   (`app/`, `scripts/`, `tests/`, `tamplates/` are mirrored; `data/`, `.env`, `config.yaml`,
+   `logs/` and `models/` are kept — `models/` is replaced only if the ZIP has it), lists new
+   `config.yaml` keys (code defaults apply), then runs `setup.bat /quiet`. If setup fails, the
+   previous code and `data/` are restored automatically.
+   **Install older than this mechanism** (no `update.bat` / `app\updater.py` yet): copy those two
+   files from the ZIP into `C:\ClinicalQA` first, then drag the ZIP onto `update.bat` as above.
+   Keep the ZIP's built name (no `%`, `&` or `^` in the path). Release ZIPs built before
+   `update.bat` existed cannot be applied with it — go back past this version with
+   `/rollback` or a manual extract.
+3. **Roll back** by hand: `update.bat /rollback` restores the code from the last backup (not
+   `data/` — its pre-update copy stays in the backup folder).
 
 **Developers:** `start.bat` still runs the app with a console; open `http://localhost:7860`.
 
@@ -107,7 +138,8 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
 ├── config.yaml             # Non-secret configuration
 ├── .env.example            # API key template
 ├── pyproject.toml          # Project dependencies (uv)
-├── setup.bat               # First-time setup script (creates the shortcuts)
+├── setup.bat               # First-time setup script (shortcuts, daily reminder); `/quiet` for update.bat
+├── update.bat              # Apply a release ZIP to an installed copy (backup + rollback)
 ├── create_shortcut.ps1     # Desktop + Start menu shortcut (called by setup.bat)
 ├── start.bat               # Developer launch script (with console)
 └── User-Guide.html         # Hebrew end-user guide for the clinic

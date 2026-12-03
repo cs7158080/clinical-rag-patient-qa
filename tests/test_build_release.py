@@ -127,3 +127,28 @@ def test_build_deletes_zip_that_fails_verification(repo):
     with pytest.raises(ReleaseError, match="forbidden: .env"):
         build("HEAD", "models", "dist", fetch=False)
     assert os.listdir(repo / "dist") == []
+
+
+# ---------------------------------------------------------------------------
+# --update: code-only ZIP for update.bat (F9-1)
+# ---------------------------------------------------------------------------
+
+def test_update_build_has_code_but_no_model(repo):
+    zip_path = build("HEAD", "models", "dist", fetch=False, update=True)
+    assert os.path.basename(zip_path).startswith(f"{TOP}-update-")
+    with zipfile.ZipFile(zip_path) as zf:
+        names = set(zf.namelist())
+    assert f"{TOP}/update.bat" in names and f"{TOP}/VERSION" in names
+    assert not any(n.startswith(f"{TOP}/models/") for n in names)
+
+
+def test_update_build_needs_no_model_folder(repo):
+    assert os.path.isfile(build("HEAD", "no_such_models", "dist", fetch=False, update=True))
+
+
+def test_verify_update_zip_rejects_model(tmp_path):
+    from scripts.build_release import REQUIRED_CODE
+    errors = verify_zip(_make_zip(tmp_path / "u.zip", REQUIRED_CODE + [f"models/{MODEL_SUBDIR}/model.onnx"]),
+                        update=True)
+    assert any(e.startswith("model in update ZIP") for e in errors)
+    assert verify_zip(_make_zip(tmp_path / "ok.zip", REQUIRED_CODE), update=True) == []

@@ -17,6 +17,7 @@ from app.prompts.qa import (
     REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING
 )
 from app.config import AppConfig
+from app.netfree import is_netfree_block, netfree_message
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,8 @@ class QueryWorkflow(Workflow):
             return TokenizedAnswerEvent(answer=answer)
         except Exception as e:
             logger.error(f"LLM generation error: {e}")
+            if is_netfree_block(e):  # K7
+                return TokenizedAnswerEvent(answer=netfree_message("anthropic"))
             return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
 
     @step
