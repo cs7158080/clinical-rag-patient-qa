@@ -264,6 +264,28 @@ def test_compare_documents_latest_of_each_earlier_first(db_path):
     ]
 
 
+def _two_diagnoses_two_summaries(db_path):
+    _section(db_path, "diagnosis", "2023-01-01", "סיכום_והמלצות", "אבחון ישן")
+    _section(db_path, "clinic_visit_summary", "2023-06-01", "סיכום_והמלצות", "סיכום ישן")
+    _section(db_path, "diagnosis", "2025-01-01", "סיכום_והמלצות", "אבחון חדש")
+    _section(db_path, "clinic_visit_summary", "2025-06-01", "סיכום_והמלצות", "סיכום חדש")
+
+
+def test_compare_documents_respects_date_range(db_path):
+    _two_diagnoses_two_summaries(db_path)
+    result = retrieval._fetch_compare_documents(db_path, QueryParams(
+        _PID, "compare_documents", date_from="2023-01-01", date_to="2023-12-31"))
+    assert result.chunks[0] == "=== מסמך 1: אבחון מתאריך 2023-01-01 ==="
+    assert result.chunks[2] == "=== מסמך 2: סיכום טיפול מתאריך 2023-06-01 ==="
+
+
+def test_compare_documents_first_uses_earliest_of_each(db_path):
+    _two_diagnoses_two_summaries(db_path)
+    result = retrieval._fetch_compare_documents(db_path, QueryParams(
+        _PID, "compare_documents", session_limit=1, session_order="first"))
+    assert "אבחון ישן" in result.chunks[1] and "סיכום ישן" in result.chunks[3]
+
+
 def test_compare_documents_answer_uses_compare_prompt():
     prompt = _prompt_sent(QueryParams(_PID, "compare_documents"), ["=== מסמך 1 ==="],
                           "compare_documents")

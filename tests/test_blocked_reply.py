@@ -116,6 +116,18 @@ def test_generation_missing_marker_shows_blocked_message_with_raw_text():
     assert answer == prompts.BLOCKED_REPLY_MESSAGE.format(raw=_FILTER_TEXT)
 
 
+def test_generation_marker_not_at_start_counts_as_blocked():
+    echoed = "You asked: Start the answer with [[ANSWER]]. " + _FILTER_TEXT
+    _, answer = _generate(echoed)
+    assert answer == prompts.BLOCKED_REPLY_MESSAGE.format(raw=echoed)
+
+
+def test_extraction_non_numeric_count_returns_none(monkeypatch):
+    bad = _VALID_JSON.replace('"session_count": null', '"session_count": "three"')
+    _stub_extraction(monkeypatch, bad, bad)
+    assert extractor.extract_query_params("שאלה", "p", _config()) is None
+
+
 def test_generation_marker_only_is_an_error():
     _, answer = _generate("[[ANSWER]]")
     assert answer == prompts.ERROR_MESSAGE

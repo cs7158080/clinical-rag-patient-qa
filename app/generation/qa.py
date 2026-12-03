@@ -146,11 +146,11 @@ class QueryWorkflow(Workflow):
             raw_answer = (response.message.content or "").strip()
             if not raw_answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
-            before, marker, after = raw_answer.partition(ANSWER_MARKER)
-            if not marker:
-                logger.warning("Answer has no %s marker — treating as blocked", ANSWER_MARKER)
+            # Only a leading marker counts: a filter reply quoting our reminder also contains it.
+            if not raw_answer.startswith(ANSWER_MARKER):
+                logger.warning("Answer does not start with %s — treating as blocked", ANSWER_MARKER)
                 return TokenizedAnswerEvent(answer=BLOCKED_REPLY_MESSAGE.format(raw=raw_answer))
-            answer = (before + after).strip()
+            answer = raw_answer.removeprefix(ANSWER_MARKER).strip()
             if not answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
             if (response.raw or {}).get("stop_reason") == "max_tokens":

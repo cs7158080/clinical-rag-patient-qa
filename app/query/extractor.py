@@ -104,7 +104,7 @@ def extract_query_params(
                 params.session_order,
             )
             return params
-        except (json.JSONDecodeError, AttributeError, KeyError, TypeError) as e:
+        except (json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError) as e:
             # Not a JSON object at all (AttributeError: JSON but not a dict) → treat as blocked.
             not_json = isinstance(e, (json.JSONDecodeError, AttributeError))
             logger.warning(

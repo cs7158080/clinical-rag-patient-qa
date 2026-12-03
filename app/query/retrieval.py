@@ -418,12 +418,19 @@ def _fetch_goals_progress(db_path: str, params: QueryParams) -> RetrievalResult 
 
 
 def _fetch_compare_documents(db_path: str, params: QueryParams) -> RetrievalResult | str:
-    """F3: the latest diagnosis and the latest clinic_visit_summary, earlier document first.
+    """F3: the latest (or, for "first", earliest) diagnosis and clinic_visit_summary inside
+    the optional date range, earlier document first.
 
     A missing document or a same-date pair → a fixed Hebrew message, no LLM (F3-3).
     """
+    fetch_doc = (
+        db.fetch_earliest_family_a_doc
+        if params.session_order == 'first'
+        else db.fetch_latest_family_a_doc
+    )
     docs = {
-        template_type: db.fetch_latest_family_a_doc(db_path, params.patient_id, template_type)
+        template_type: fetch_doc(
+            db_path, params.patient_id, template_type, params.date_from, params.date_to)
         for template_type in ('diagnosis', 'clinic_visit_summary')
     }
     missing = [TYPE_LABELS[t] for t, doc in docs.items() if doc is None]
