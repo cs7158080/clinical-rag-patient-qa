@@ -57,7 +57,7 @@ def _domain(db_path, d, name, text):
     ))
 
 
-def _workflow_with_stub_llm(answer="תשובה"):
+def _workflow_with_stub_llm(answer="[[ANSWER]]\nתשובה"):
     config = SimpleNamespace(
         anthropic=SimpleNamespace(
             generation_model="m", temperature_generation=0.2, max_tokens_generation=100),

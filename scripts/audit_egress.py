@@ -65,6 +65,7 @@ SYN_NATIONAL_IDS = ["123456789", "12345678-9", "23456781"]
 SYN_DOB = "01/05/2019"
 SYN_EMAIL = "dana.parent@example.com"
 
+EXTRACTION_QUESTION_LABEL = "השאלה: "  # matches EXTRACTION_USER_TEMPLATE
 MOCK_QA_ANSWER = "על פי המסמכים חלה התקדמות עקבית בתחומים שנבדקו."
 MOCK_GENERATION_JSON = json.dumps({
     "רקע": "רקע מעודכן.",
@@ -216,7 +217,8 @@ def _iter_strings(obj):
 def install_interceptors(auditor: EgressAuditor, live: bool, dim: int):
     from anthropic.resources.messages import Messages
     from llama_index.llms.anthropic import Anthropic as LlamaAnthropic
-    from llama_index.core.llms import CompletionResponse
+    from llama_index.core.llms import ChatMessage, ChatResponse, CompletionResponse
+    from app.prompts.qa import ANSWER_MARKER
     import cohere
 
     extraction_table = {q: params for q, _, params in QUERY_MATRIX}
@@ -233,7 +235,7 @@ def install_interceptors(auditor: EgressAuditor, live: bool, dim: int):
         question = ""
         msgs = kwargs.get("messages") or []
         if msgs and isinstance(msgs[0].get("content"), str):
-            question = msgs[0]["content"]
+            question = msgs[0]["content"].rpartition(EXTRACTION_QUESTION_LABEL)[2]
         params = extraction_table.get(question)
         text = json.dumps(params, ensure_ascii=False) if params else MOCK_QA_ANSWER
         return SimpleNamespace(content=[SimpleNamespace(text=text)])
@@ -250,6 +252,18 @@ def install_interceptors(auditor: EgressAuditor, live: bool, dim: int):
         return CompletionResponse(text=text)
 
     LlamaAnthropic.acomplete = patched_acomplete
+
+    orig_achat = LlamaAnthropic.achat
+
+    async def patched_achat(self, messages, **kwargs):
+        auditor.scan("llamaindex.anthropic.achat",
+                     {"messages": [m.content for m in messages]})
+        if live:
+            return await orig_achat(self, messages, **kwargs)
+        return ChatResponse(message=ChatMessage(role="assistant",
+                                                content=ANSWER_MARKER + "\n" + MOCK_QA_ANSWER))
+
+    LlamaAnthropic.achat = patched_achat
 
     orig_embed = cohere.ClientV2.embed
 

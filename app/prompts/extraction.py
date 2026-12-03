@@ -86,6 +86,16 @@ Today: {today}. Return JSON only according to the schema:
 {{"date_from": null, "date_to": null, "session_count": null, "session_order": "recent", "template_type": null, "topic": null, "intent": "find_specific"}}"""
 
 
+EXTRACTION_USER_TEMPLATE = (
+    "שאלה של קלינאית תקשורת על תיק מטופל בקליניקה. החזר JSON בלבד לפי הסכמה. השאלה: {question}"
+)
+
+
+def format_extraction_user_message(question: str) -> str:
+    """Return the extraction user message: clinical lead-in, JSON reminder, question."""
+    return EXTRACTION_USER_TEMPLATE.format(question=question)
+
+
 def _doc_type_rules() -> str:
     """One rule line per document type that has its own documents (PLAN.md 25b).
 

@@ -30,7 +30,7 @@ def _workflow() -> QueryWorkflow:
 def _run_generate(wf: QueryWorkflow, stop_reason: str) -> str:
     wf._llm = MagicMock()
     wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
-        message=SimpleNamespace(content="**שפה**\n\n- תשובה"), raw={"stop_reason": stop_reason}))
+        message=SimpleNamespace(content="[[ANSWER]]\n**שפה**\n\n- תשובה"), raw={"stop_reason": stop_reason}))
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
