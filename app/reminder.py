@@ -17,6 +17,7 @@ DEFAULT_TIME = "08:30"
 DEFAULT_DATA_DIR = "./data"
 TASK_NAME = "ClinicalQA Load Reminder"
 DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday")
+WEEKDAYS = (6, 0, 1, 2, 3)  # datetime.weekday() of DAYS
 NO_TASK_ENV = "CLINICALQA_NO_TASK"
 
 IDYES = 6
@@ -99,11 +100,15 @@ def build_register_script(root_dir: str, time_hhmm: str) -> str:
         f"$start = [DateTime]::Today.Add([TimeSpan]{_ps_quote(time_hhmm)})",
         "if ($start -le (Get-Date)) { $start = $start.AddDays(1) }",
         "$trigger.StartBoundary = $start.ToString('s')",
+        # StartWhenAvailable does not catch up a run missed while the user was signed out.
+        "$logon = New-ScheduledTaskTrigger -AtLogOn "
+        "-User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)",
+        "$logon.Delay = 'PT1M'",
         "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
         "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)",
         f"Register-ScheduledTask -TaskName {_ps_quote(TASK_NAME)} -Action $action "
-        "-Trigger $trigger -Settings $settings "
+        "-Trigger @($trigger, $logon) -Settings $settings "
         "-Description 'Daily reminder to load new patient files' -Force | Out-Null",
     ])
 
@@ -143,12 +148,18 @@ def open_app(root_dir: str = ROOT_DIR) -> None:
     subprocess.Popen([pythonw, "-m", "app.desktop"], cwd=root_dir)
 
 
-def remind(root_dir: str = ROOT_DIR, today: Optional[datetime.date] = None) -> bool:
-    """Show the box unless a load ran today; True if shown."""
-    data_dir, _ = read_settings(os.path.join(root_dir, "config.yaml"))
+def is_due(now: datetime.datetime, time_hhmm: str) -> bool:
+    """Sun-Thu at or after the reminder time (the logon trigger also fires before it)."""
+    return now.weekday() in WEEKDAYS and now.strftime("%H:%M") >= time_hhmm
+
+
+def remind(root_dir: str = ROOT_DIR, now: Optional[datetime.datetime] = None) -> bool:
+    """Show the box when due and no load ran today; True if shown."""
+    now = now or datetime.datetime.now()
+    data_dir, raw_time = read_settings(os.path.join(root_dir, "config.yaml"))
     if not os.path.isabs(data_dir):
         data_dir = os.path.join(root_dir, data_dir)
-    if loaded_today(data_dir, today):
+    if not is_due(now, validate_time(raw_time)) or loaded_today(data_dir, now.date()):
         return False
     if ask_open_app():
         open_app(root_dir)

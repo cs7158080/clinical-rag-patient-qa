@@ -59,6 +59,13 @@ def test_register_script_sun_to_thu_with_catch_up():
     assert f"-TaskName '{reminder.TASK_NAME}'" in script and "-Force" in script
 
 
+def test_register_script_adds_logon_trigger():
+    """A run missed while signed out is not caught up by StartWhenAvailable (seen on a real PC)."""
+    script = reminder.build_register_script(r"C:\ClinicalQA", "08:30")
+    assert "$logon = New-ScheduledTaskTrigger -AtLogOn -User " in script
+    assert "-Trigger @($trigger, $logon)" in script
+
+
 def test_register_dry_run_prints_script(tmp_path, monkeypatch, capsys):
     (tmp_path / "config.yaml").write_text('load_reminder:\n  time: "9:05"\n', encoding="utf-8")
     monkeypatch.setenv(reminder.NO_TASK_ENV, "1")
@@ -88,22 +95,42 @@ def install(tmp_path, monkeypatch):
     return tmp_path, calls
 
 
+SUNDAY_0900 = datetime.datetime(2026, 12, 6, 9, 0)
+
+
 def test_no_reminder_when_loaded_today(install):
     root, calls = install
-    reminder.write_last_load(str(root / "data"))
-    assert reminder.remind(str(root)) is False
+    reminder.write_last_load(str(root / "data"), SUNDAY_0900.replace(hour=7))
+    assert reminder.remind(str(root), SUNDAY_0900) is False
     assert calls["asked"] == 0
 
 
 def test_reminder_shown_when_not_loaded_and_yes_opens_app(install):
     root, calls = install
-    reminder.write_last_load(str(root / "data"), datetime.datetime.now() - datetime.timedelta(days=1))
+    reminder.write_last_load(str(root / "data"), SUNDAY_0900 - datetime.timedelta(days=1))
     calls["answer"] = True
-    assert reminder.remind(str(root)) is True
+    assert reminder.remind(str(root), SUNDAY_0900) is True
     assert (calls["asked"], calls["opened"]) == (1, 1)
 
 
 def test_reminder_no_does_not_open_app(install):
     root, calls = install
-    assert reminder.remind(str(root)) is True
+    assert reminder.remind(str(root), SUNDAY_0900) is True
     assert (calls["asked"], calls["opened"]) == (1, 0)
+
+
+@pytest.mark.parametrize("now, due", [
+    (datetime.datetime(2026, 12, 6, 8, 29), False),    # Sunday, logon before 08:30
+    (datetime.datetime(2026, 12, 6, 8, 30), True),     # scheduled run
+    (datetime.datetime(2026, 12, 10, 12, 14), True),   # Thursday, logon after a missed run
+    (datetime.datetime(2026, 12, 11, 9, 0), False),    # Friday
+    (datetime.datetime(2026, 12, 12, 9, 0), False),    # Saturday
+])
+def test_is_due(now, due):
+    assert reminder.is_due(now, "08:30") is due
+
+
+def test_logon_before_reminder_time_shows_nothing(install):
+    root, calls = install
+    assert reminder.remind(str(root), SUNDAY_0900.replace(hour=7)) is False
+    assert calls["asked"] == 0
