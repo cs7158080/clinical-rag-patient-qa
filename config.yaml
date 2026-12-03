@@ -32,3 +32,8 @@ logging:
 
 evaluation:
   enabled: false
+
+# Daily reminder to load new files (Task Scheduler, Sun-Thu; created by setup.bat).
+# After changing the time, run setup.bat again.
+load_reminder:
+  time: "08:30"
