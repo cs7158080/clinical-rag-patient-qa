@@ -11,6 +11,9 @@ Strategies:
     'domain_sqlite'           — exact lookup in domain_findings by domain_name
     'pinecone'                — semantic search via Pinecone
     'compare_sqlite'          — fetch sessions before/after a reference date
+    'age_sqlite'              — age computed in code from patient_metadata, no LLM (F1)
+    'goals_sqlite'            — goals sets + the sessions of each goals period (F2)
+    'compare_documents_sqlite' — latest diagnosis vs latest clinic_visit_summary (F3)
     'error'                   — cannot route; error_message is set on the RouteDecision
 """
 
@@ -75,11 +78,22 @@ def route(params: QueryParams) -> RouteDecision:
     check_domain        | any                         | NOT in taxonomy   | pinecone
     find_specific       | diagnosis / clinic_visit_summary | any          | family_a_sqlite
     find_specific       | any other                   | any               | pinecone
+    get_age             | any                         | any               | age_sqlite
+    goals_progress      | any                         | any               | goals_sqlite
+    compare_documents   | any                         | any               | compare_documents_sqlite
     (fallback)          | any                         | any               | pinecone
     """
     intent = params.intent
     template_type = params.template_type
     topic = params.topic
+
+    # -- fixed-strategy intents (F1, F2, F3) ---------------------------------
+    if intent == 'get_age':
+        return RouteDecision(strategy='age_sqlite', params=params)
+    if intent == 'goals_progress':
+        return RouteDecision(strategy='goals_sqlite', params=params)
+    if intent == 'compare_documents':
+        return RouteDecision(strategy='compare_documents_sqlite', params=params)
 
     # -- summarize -----------------------------------------------------------
     if intent == 'summarize':

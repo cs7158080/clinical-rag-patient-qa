@@ -1,11 +1,12 @@
 # LlamaIndex Query Workflow.
 from llama_index.core.workflow import Workflow, StartEvent, StopEvent, step, Context, Event
+from llama_index.core.llms import ChatMessage
 from llama_index.llms.anthropic import Anthropic as LlamaAnthropic
 from typing import Union
 import asyncio
 import logging
 
-from app.query.extractor import extract_query_params
+from app.query.extractor import ExtractionBlocked, extract_query_params
 from app.query.router import route
 from app.query.retrieval import retrieve
 from app.storage.models import QueryParams, RetrievalResult
@@ -13,8 +14,10 @@ from app.deidentification.reid_map import reidentify_text, load as load_reid_map
 from app.prompts.qa import (
     SUMMARIZE_PROMPT, FIND_SPECIFIC_PROMPT, CHECK_DOMAIN_PROMPT,
     COMPARE_PROGRESS_PROMPT, PROGRESS_TREND_PROMPT, FAMILY_A_PROMPT,
+    GOALS_PROGRESS_PROMPT, COMPARE_DOCUMENTS_PROMPT, QA_SYSTEM_BASE,
     NO_RESULTS_MESSAGE, ERROR_MESSAGE, CANT_UNDERSTAND_MESSAGE,
-    REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING
+    REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING,
+    ANSWER_MARKER, QA_USER_LEAD_IN, QA_USER_REMINDER, BLOCKED_REPLY_MESSAGE,
 )
 from app.config import AppConfig
 from app.netfree import is_netfree_block, netfree_message
@@ -65,7 +68,10 @@ class QueryWorkflow(Workflow):
     @step
     async def extract_step(self, ctx: Context, ev: QueryStartEvent) -> Union[QueryParamsEvent, StopEvent]:
         # Sync API calls run in a worker thread so they don't block Gradio's event loop (T6, item 32).
-        params = await asyncio.to_thread(extract_query_params, ev.question, ev.patient_id, self._config)
+        try:
+            params = await asyncio.to_thread(extract_query_params, ev.question, ev.patient_id, self._config)
+        except ExtractionBlocked as e:
+            return StopEvent(result=BLOCKED_REPLY_MESSAGE.format(raw=e.raw))
         if params is None:
             return StopEvent(result=CANT_UNDERSTAND_MESSAGE)
         await ctx.store.set("question", ev.question)
@@ -105,6 +111,12 @@ class QueryWorkflow(Workflow):
                     context_after=after_text,
                     question=question,
                 )
+            elif params.intent == 'goals_progress':
+                context = '\n---\n'.join(result.chunks)
+                prompt = GOALS_PROGRESS_PROMPT.format(context=context, question=question)
+            elif params.intent == 'compare_documents':
+                context = '\n---\n'.join(result.chunks)
+                prompt = COMPARE_DOCUMENTS_PROMPT.format(context=context, question=question)
             elif params.intent == 'compare_progress':
                 # Dateless progress question — chunks is a chronological list
                 context = '\n---\n'.join(result.chunks)
@@ -124,8 +136,21 @@ class QueryWorkflow(Workflow):
                 )
 
             logger.info(f"Calling LLM for intent={params.intent}")
-            response = await self._llm.acomplete(prompt)
-            answer = response.text.strip()
+            # acomplete sends system="" which the API now rejects; send the base as the system message.
+            user_content = "\n\n".join(
+                [QA_USER_LEAD_IN, prompt.removeprefix(QA_SYSTEM_BASE).strip(), QA_USER_REMINDER])
+            response = await self._llm.achat([
+                ChatMessage(role="system", content=QA_SYSTEM_BASE),
+                ChatMessage(role="user", content=user_content),
+            ])
+            raw_answer = (response.message.content or "").strip()
+            if not raw_answer:
+                return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
+            # Only a leading marker counts: a filter reply quoting our reminder also contains it.
+            if not raw_answer.startswith(ANSWER_MARKER):
+                logger.warning("Answer does not start with %s — treating as blocked", ANSWER_MARKER)
+                return TokenizedAnswerEvent(answer=BLOCKED_REPLY_MESSAGE.format(raw=raw_answer))
+            answer = raw_answer.removeprefix(ANSWER_MARKER).strip()
             if not answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
             if (response.raw or {}).get("stop_reason") == "max_tokens":
