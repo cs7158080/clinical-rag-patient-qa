@@ -56,9 +56,13 @@ Relative dates → ISO 8601 (today: {today}).
 session_count: integer when asking about recent sessions — 1 for "the last session", 3 for "last 3 sessions". null otherwise.
 Return only valid JSON without markdown."""
 
-EXTRACTION_RETRY_SYSTEM = """The previous output was not valid JSON. Try again.
+EXTRACTION_RETRY_SYSTEM = """The previous output was not valid JSON or broke the schema. Try again.
 Today: {today}. Return JSON only according to the schema:
-{{"date_from": null, "date_to": null, "session_count": null, "template_type": null, "topic": null, "intent": "find_specific"}}"""
+{{"date_from": null, "date_to": null, "session_count": null, "template_type": "treatment_plan", "topic": null, "intent": "find_specific"}}
+intent is one of: summarize, find_specific, check_domain, compare_progress.
+template_type is one of: diagnosis, clinic_visit_summary, treatment_plan.
+Dates are YYYY-MM-DD or null, and date_from is not after date_to.
+session_count is a positive integer or null."""
 
 
 def _doc_type_rules() -> str:

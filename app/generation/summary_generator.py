@@ -15,6 +15,7 @@ from app.prompts.generation import (
     GENERATE_SUMMARY_PROMPT,
     GenerationParseError,
     parse_generated_sections,
+    reconcile_with_base,
     SECTION_KEYS,
     DOMAINS_KEY,
 )
@@ -188,6 +189,12 @@ class GenerateSummaryWorkflow(Workflow):
                 "Summary generation parse failure (%s). Raw LLM output:\n%s", e, raw
             )
             return StopEvent(result=PARSE_FAILURE_MESSAGE)
+
+        sections, domains, warnings = reconcile_with_base(
+            sections, domains, ev.base_sections, ev.base_domains
+        )
+        for w in warnings:
+            logger.warning("Summary output contract (patient=%s): %s", ev.patient_id, w)
 
         return TokenizedDocEvent(
             sections=sections,
