@@ -2,7 +2,8 @@
 extractor.py — LLM-based extraction: Hebrew NL query → structured QueryParams.
 
 Uses Claude (extraction_model from config) with temperature=0.
-Performs one application-level retry if the first response is not valid JSON.
+Performs one application-level retry if the first response is not valid JSON
+or violates the contract (unknown intent, date_from after date_to).
 If both attempts fail, returns None — the caller is responsible for returning
 CANT_UNDERSTAND_MESSAGE to the user.
 """
@@ -62,17 +63,7 @@ def extract_query_params(
             raw = raw.rsplit("```", 1)[0].strip()
 
         try:
-            data = json.loads(raw)
-            raw_count = data.get("session_count")
-            params = QueryParams(
-                patient_id=patient_id,
-                date_from=data.get("date_from") or None,
-                date_to=data.get("date_to") or None,
-                template_type=data.get("template_type") or None,
-                topic=data.get("topic") or None,
-                intent=data.get("intent", "find_specific"),
-                session_limit=int(raw_count) if raw_count else None,
-            )
+            params = parse_extraction(raw, patient_id)
             logger.info(
                 "Extracted params: intent=%s template=%s topic=%s date_from=%s date_to=%s session_limit=%s",
                 params.intent,
@@ -83,12 +74,104 @@ def extract_query_params(
                 params.session_limit,
             )
             return params
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except ValueError as e:   # JSONDecodeError and InvalidExtraction both subclass it
             logger.warning(
-                "Extraction attempt %d produced invalid JSON. Raw output: %r",
+                "Extraction attempt %d produced invalid output (%s). Raw output: %r",
                 attempt + 1,
+                e,
                 raw[:200],
             )
 
     logger.error("Both extraction attempts failed — returning None")
+    return None
+
+
+VALID_INTENTS = frozenset({"summarize", "find_specific", "check_domain", "compare_progress"})
+VALID_TEMPLATE_TYPES = frozenset({"diagnosis", "clinic_visit_summary", "treatment_plan"})
+_NULL_STRINGS = frozenset({"", "null", "none"})
+
+
+class InvalidExtraction(ValueError):
+    """The LLM output is JSON but violates the extraction contract; triggers a retry."""
+
+
+def parse_extraction(raw: str, patient_id: str) -> QueryParams:
+    """Parse and validate the extractor's JSON output into QueryParams.
+
+    Raises ValueError (JSONDecodeError or InvalidExtraction) for output that must be retried.
+    Optional slots with an invalid value are dropped to None with a warning.
+    """
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise InvalidExtraction(f"expected a JSON object, got {type(data).__name__}")
+
+    intent = data.get("intent") or "find_specific"
+    if intent not in VALID_INTENTS:
+        raise InvalidExtraction(f"intent {intent!r} is not one of {sorted(VALID_INTENTS)}")
+
+    date_from = _iso_date_or_none(data.get("date_from"), "date_from")
+    date_to = _iso_date_or_none(data.get("date_to"), "date_to")
+    if date_from and date_to and date_from > date_to:
+        raise InvalidExtraction(f"date_from {date_from} is after date_to {date_to}")
+
+    return QueryParams(
+        patient_id=patient_id,
+        intent=intent,
+        date_from=date_from,
+        date_to=date_to,
+        template_type=_enum_or_none(data.get("template_type"), VALID_TEMPLATE_TYPES, "template_type"),
+        topic=_text_or_none(data.get("topic"), "topic"),
+        session_limit=_positive_int_or_none(data.get("session_count"), "session_count"),
+    )
+
+
+def _is_null(value) -> bool:
+    return value is None or (isinstance(value, str) and value.strip().lower() in _NULL_STRINGS)
+
+
+def _iso_date_or_none(value, field: str) -> str | None:
+    """Return value as a canonical YYYY-MM-DD string, or None if null/invalid."""
+    if _is_null(value):
+        return None
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.strip()).isoformat()
+        except ValueError:
+            pass
+    logger.warning("Extraction: dropping invalid %s %r", field, value)
+    return None
+
+
+def _enum_or_none(value, allowed: frozenset, field: str) -> str | None:
+    if _is_null(value):
+        return None
+    if isinstance(value, str) and value.strip() in allowed:
+        return value.strip()
+    logger.warning("Extraction: dropping %s %r outside %s", field, value, sorted(allowed))
+    return None
+
+
+def _text_or_none(value, field: str) -> str | None:
+    if _is_null(value):
+        return None
+    if isinstance(value, str):
+        return value.strip()
+    logger.warning("Extraction: dropping non-string %s %r", field, value)
+    return None
+
+
+def _positive_int_or_none(value, field: str) -> int | None:
+    """Accept 3, 3.0 or "3"; anything else (bools, fractions, words, < 1) → None."""
+    if _is_null(value):
+        return None
+    number = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+    if number is not None and number >= 1:
+        return number
+    logger.warning("Extraction: dropping invalid %s %r", field, value)
     return None

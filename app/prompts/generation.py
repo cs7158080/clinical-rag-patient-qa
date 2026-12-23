@@ -64,13 +64,15 @@ def parse_generated_sections(llm_output: str) -> tuple[dict[str, str], dict[str,
 
     Returns
     -------
-    sections : dict mapping each SECTION_KEYS entry → text (stripped).
+    sections : dict mapping each SECTION_KEYS entry present in the output → text (stripped).
+               Missing keys are absent, so reconcile_with_base can tell them from empty text.
     domains  : dict mapping domain name → text (stripped).
 
     Raises
     ------
     GenerationParseError
-        If the output is not valid JSON or ממצאי_תחומים is not an object.
+        If the output is not valid JSON, ממצאי_תחומים is not an object, or a
+        section/domain value is not a string.
     """
     text = llm_output.strip()
 
@@ -86,11 +88,61 @@ def parse_generated_sections(llm_output: str) -> tuple[dict[str, str], dict[str,
         domains_raw = data.get(DOMAINS_KEY) or {}
         if not isinstance(domains_raw, dict):
             raise GenerationParseError(f"'{DOMAINS_KEY}' is not a JSON object")
-        sections = {k: str(data.get(k, '')).strip() for k in SECTION_KEYS}
-        domains = {str(k).strip(): str(v).strip() for k, v in domains_raw.items()}
+        sections = {}
+        for k in SECTION_KEYS:
+            if k in data:
+                sections[k] = _require_text(data[k], f"section '{k}'")
+        domains = {
+            str(k).strip(): _require_text(v, f"domain '{k}'") for k, v in domains_raw.items()
+        }
         return sections, domains
 
     raise GenerationParseError("LLM output is not a valid JSON object")
+
+
+def _require_text(value, label: str) -> str:
+    """Return value stripped; a null becomes ''. Lists/objects would leak a Python repr."""
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise GenerationParseError(f"{label} is {type(value).__name__}, expected a string")
+    return value.strip()
+
+
+def reconcile_with_base(
+    sections: dict[str, str],
+    domains: dict[str, str],
+    base_sections: dict[str, str],
+    base_domains: dict[str, str],
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Enforce the prompt's key contract against the base document.
+
+    A missing section or a dropped domain is restored from the base; a domain the
+    base does not have is discarded. Returns (sections, domains, warnings).
+    """
+    warnings = []
+
+    fixed_sections = {}
+    for k in SECTION_KEYS:
+        if k in sections:
+            fixed_sections[k] = sections[k]
+        else:
+            fixed_sections[k] = base_sections.get(k, '')
+            warnings.append(f"section '{k}' missing from output — kept base text")
+
+    base_keys = {str(k).strip(): v for k, v in base_domains.items()}
+    fixed_domains = {}
+    for name, base_text in base_keys.items():
+        if name in domains:
+            fixed_domains[name] = domains[name]
+        else:
+            fixed_domains[name] = base_text
+            warnings.append(f"domain '{name}' dropped by output — kept base text")
+    for name in domains:
+        if name not in base_keys:
+            warnings.append(f"domain '{name}' not in base document — discarded")
+
+    return fixed_sections, fixed_domains, warnings
 
 
 def _extract_json_block(text: str) -> str | None:
