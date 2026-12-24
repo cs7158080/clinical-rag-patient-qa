@@ -22,6 +22,11 @@ import re
 from functools import lru_cache
 
 _PREFIX_LETTERS = "והבלמשכ"
+_ONE_PREFIX = f"[{_PREFIX_LETTERS}]?"
+_OWN_NAME_PREFIX = f"(?:ו[הבלמשכ]|ש[הבלמכ]|כש|מה|[{_PREFIX_LETTERS}])?"
+
+# Word's smart quotes rewrite the apostrophe of a name.
+_QUOTE_CLASSES = ("['’‘׳]", '["”“״]')
 
 
 def is_matchable_value(value: "str | None") -> bool:
@@ -29,10 +34,19 @@ def is_matchable_value(value: "str | None") -> bool:
     return bool(value) and len(value) >= 2 and not re.fullmatch(r"[0-9A-Za-z_]+", value)
 
 
+def value_pattern(value: str) -> str:
+    """Regex source for *value*; all quote variants are interchangeable."""
+    return "".join(
+        next((cls for cls in _QUOTE_CLASSES if ch in cls[1:-1]), re.escape(ch))
+        for ch in value
+    )
+
+
 @lru_cache(maxsize=4096)
-def value_regex(value: str) -> "re.Pattern[str]":
-    """*value* as a whole word with one optional prefix letter (group 1)."""
-    return re.compile(rf"(?<!\w)([{_PREFIX_LETTERS}]?){re.escape(value)}(?!\w)")
+def value_regex(value: str, own_name: bool = False) -> "re.Pattern[str]":
+    """*value* as a whole word with an optional prefix (group 1): one letter, up to two for *own_name*."""
+    prefix = _OWN_NAME_PREFIX if own_name else _ONE_PREFIX
+    return re.compile(rf"(?<!\w)({prefix}){value_pattern(value)}(?!\w)")
 
 
 _HEBREW_LETTER = re.compile(r"[֐-׿]")

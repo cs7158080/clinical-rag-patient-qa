@@ -24,9 +24,9 @@ def _run(tmp_path, monkeypatch, rescan):
     seen = []
     real_validate = pipeline.validate_deidentified
 
-    def _capture(text, rmap, skip_values=frozenset(), ner_rescan=True, surnames=frozenset()):
+    def _capture(text, rmap, skip_values=frozenset(), ner_rescan=True, **kwargs):
         seen.append(text)
-        return real_validate(text, rmap, skip_values, ner_rescan, surnames)
+        return real_validate(text, rmap, skip_values, ner_rescan, **kwargs)
 
     monkeypatch.setattr(pipeline, "load_ner_model", lambda models_dir: None)
     monkeypatch.setattr(pipeline, "validate_deidentified", _capture)

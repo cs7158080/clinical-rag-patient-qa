@@ -367,7 +367,7 @@ class IngestionWorkflow(Workflow):
 
         validation_result = validate_deidentified(
             _joined_text_fields(deid_data), self._reid_map, skip_values,
-            surnames=surname_words(patient_folder_name),
+            surnames=surname_words(patient_folder_name), own_words=name_words(variants),
         )
         # Re-scan finds are added and replaced, not a block; NER does not run
         # again. A find that occurs in no single field cannot be replaced.
@@ -392,7 +392,7 @@ class IngestionWorkflow(Workflow):
             )
             validation_result = validate_deidentified(
                 _joined_text_fields(deid_data), self._reid_map, rescan_skip, ner_rescan=False,
-                surnames=surname_words(patient_folder_name),
+                surnames=surname_words(patient_folder_name), own_words=name_words(variants),
             )
 
         if not validation_result.passed:

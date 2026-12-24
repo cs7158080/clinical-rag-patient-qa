@@ -29,6 +29,7 @@ from .patterns import (  # noqa: F401 (re-export)
     TOKEN_REGEX,
     is_matchable_value,
     kept_entity_spans,
+    value_pattern,
     value_regex,
 )
 
@@ -120,16 +121,16 @@ def deidentify_text(
         {f.strip() for f in forms if f and len(f.split()) >= 2}, key=len, reverse=True
     )
     for form in full_forms:
-        text = value_regex(form).sub(lambda m: m.group(1) + patient_token, text)
+        text = value_regex(form, own_name=True).sub(lambda m: m.group(1) + patient_token, text)
 
     # Own token per word so re-identification restores the exact text.
     for word in sorted(name_words(forms), key=len, reverse=True):
         word_token = add_entity(reid_map, "PERSON", word)
-        text = value_regex(word).sub(lambda m, t=word_token: m.group(1) + t, text)
+        text = value_regex(word, own_name=True).sub(lambda m, t=word_token: m.group(1) + t, text)
 
-    # Surnames also when glued to other letters ("ולישראלי", a missing space).
+    # Surnames also when glued to other letters (more prefixes, a missing space).
     for word in sorted(surname_words(patient_folder_name), key=len, reverse=True):
-        text = text.replace(word, add_entity(reid_map, "PERSON", word))
+        text = re.sub(value_pattern(word), add_entity(reid_map, "PERSON", word), text)
 
     # ------------------------------------------------------------------
     # Step 3 — regex-based PII replacement. Tokens are masked first: their
@@ -229,7 +230,7 @@ def name_words(names: "list[str] | set[str]") -> "set[str]":
     return words
 
 
-_MIN_GLUED_SURNAME = 3  # shorter ones ("בר") occur inside hundreds of ordinary words
+_MIN_GLUED_SURNAME = 3  # shorter ones occur inside hundreds of ordinary words
 
 
 def surname_words(patient_folder_name: str) -> "set[str]":
