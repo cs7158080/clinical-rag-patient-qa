@@ -48,6 +48,7 @@ class QueryParams:
     template_type: Optional[str] = None
     topic: Optional[str] = None
     session_limit: Optional[int] = None
+    session_order: str = "recent"   # "recent" = last N, "first" = earliest N (F4)
 
 
 @dataclass

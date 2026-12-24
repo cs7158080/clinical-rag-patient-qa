@@ -136,7 +136,7 @@ def test_generate_netfree_block_gives_hebrew_message():
     )
     wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
     wf._llm = MagicMock()
-    wf._llm.acomplete = AsyncMock(side_effect=_anthropic_418())
+    wf._llm.achat = AsyncMock(side_effect=_anthropic_418())
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
