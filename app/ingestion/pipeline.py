@@ -32,6 +32,7 @@ from app.deidentification.deid import (
     collect_name_variants,
     deidentify_text,
     name_words,
+    surname_words,
     sweep_reid_values,
 )
 from app.deidentification.ner import load_ner_model
@@ -365,7 +366,8 @@ class IngestionWorkflow(Workflow):
         _map_text_fields(deid_data, lambda t: sweep_reid_values(t, self._reid_map, skip_values))
 
         validation_result = validate_deidentified(
-            _joined_text_fields(deid_data), self._reid_map, skip_values
+            _joined_text_fields(deid_data), self._reid_map, skip_values,
+            surnames=surname_words(patient_folder_name), own_words=name_words(variants),
         )
         # Re-scan finds are added and replaced, not a block; NER does not run
         # again. A find that occurs in no single field cannot be replaced.
@@ -389,7 +391,8 @@ class IngestionWorkflow(Workflow):
                 deid_data, lambda t: sweep_reid_values(t, self._reid_map, rescan_skip)
             )
             validation_result = validate_deidentified(
-                _joined_text_fields(deid_data), self._reid_map, rescan_skip, ner_rescan=False
+                _joined_text_fields(deid_data), self._reid_map, rescan_skip, ner_rescan=False,
+                surnames=surname_words(patient_folder_name), own_words=name_words(variants),
             )
 
         if not validation_result.passed:

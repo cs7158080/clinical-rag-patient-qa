@@ -7,7 +7,8 @@ Pinecone, Claude).
 
 Public API
 ----------
-validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True) -> ValidationResult
+validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True,
+                      surnames=frozenset(), own_words=frozenset()) -> ValidationResult
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
@@ -26,6 +27,7 @@ from .patterns import (
     TOKEN_REGEX,
     is_matchable_value,
     kept_entity_spans,
+    value_pattern,
     value_regex,
 )
 
@@ -153,11 +155,15 @@ def validate_deidentified(
     reid_map: dict,
     skip_values: "frozenset[str] | set[str]" = frozenset(),
     ner_rescan: bool = True,
+    surnames: "frozenset[str] | set[str]" = frozenset(),
+    own_words: "frozenset[str] | set[str]" = frozenset(),
 ) -> ValidationResult:
     """Run all three de-identification validation checks in order.
 
     Checks are applied in order: regex → reid_map → ner_rescan.
     The first failure short-circuits — subsequent checks are not run.
+    *surnames* (this patient's, from surname_words) must not remain even inside a word;
+    *own_words* (all words of this patient's name) must not remain after a two-letter prefix.
 
     Returns a ValidationResult with passed=True only when all three checks
     pass. When the NER model is not loaded, ner_rescan fails in production
@@ -172,6 +178,12 @@ def validate_deidentified(
         return ValidationResult(passed=False, failure_type="regex")
 
     if not _check_reid_map_values(text, reid_map, skip_values):
+        return ValidationResult(passed=False, failure_type="reid_map")
+
+    if any(re.search(value_pattern(s), text) for s in surnames) or any(
+        value_regex(w, own_name=True).search(text) for w in own_words
+    ):
+        logger.warning("validation: the patient's name remains in the text.")
         return ValidationResult(passed=False, failure_type="reid_map")
 
     if not ner_rescan:
