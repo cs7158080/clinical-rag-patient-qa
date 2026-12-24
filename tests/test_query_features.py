@@ -435,3 +435,10 @@ def test_non_positive_count_is_ignored(monkeypatch, count):
 
 def test_extraction_prompt_keeps_goal_listing_out_of_goals_progress():
     assert '"מה היעדים בתוכנית?"' in format_extraction_prompt("2026-12-01")
+
+
+def test_extraction_prompt_requires_a_date_range_for_any_named_year():
+    """"תשווה ... משנת 2025" silently compared 2026 documents: the year was not extracted."""
+    from app.prompts.extraction import EXTRACTION_SYSTEM
+    assert "always sets date_from and date_to, for\nevery intent" in EXTRACTION_SYSTEM
+    assert 'intent="compare_documents", template_type="diagnosis", date_from="2024-01-01"' in EXTRACTION_SYSTEM

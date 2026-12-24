@@ -44,6 +44,7 @@ Examples:
 - "האם הילד השיג את יעדי הטיפול?" → intent="goals_progress", template_type="treatment_plan"
 - "איך הוא מתקדם ביעדים של תחביר?" → intent="goals_progress", topic="תחביר"
 - "מה השתנה בין האבחון לסיכום הטיפול?" → intent="compare_documents", template_type="diagnosis"
+- "תשווי בין האבחון לסיכום הטיפול משנת 2024" → intent="compare_documents", template_type="diagnosis", date_from="2024-01-01", date_to="2024-12-31"
 - "מה עשינו בפגישה הראשונה?" → intent="find_specific", session_count=1, session_order="first"
 - "מה היה באבחון הראשון?" → intent="find_specific", template_type="diagnosis", session_count=1, session_order="first"
 
@@ -72,6 +73,9 @@ means summarize, even if a domain name is also mentioned.
 For any other topic, return it as free text as before.
 
 Relative dates → ISO 8601 (today: {today}).
+A year, month or period named anywhere in the question always sets date_from and date_to, for
+every intent, also when it describes a document ("האבחון משנת 2024"). "משנת 2024" / "ב-2024"
+mean that year only: 2024-01-01 to 2024-12-31.
 session_count: integer when asking about a number of sessions or documents counted from the
 end or from the start — 1 for "the last session" or "the first session", 3 for "last 3
 sessions" or "first 3 sessions". null otherwise.
