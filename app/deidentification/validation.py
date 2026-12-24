@@ -7,7 +7,8 @@ Pinecone, Claude).
 
 Public API
 ----------
-validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True) -> ValidationResult
+validate_deidentified(text, reid_map, skip_values=frozenset(), ner_rescan=True,
+                      surnames=frozenset()) -> ValidationResult
 
 ValidationResult.passed        — True if all checks passed
 ValidationResult.failure_type  — "regex" | "reid_map" | "ner_rescan" | None
@@ -153,11 +154,13 @@ def validate_deidentified(
     reid_map: dict,
     skip_values: "frozenset[str] | set[str]" = frozenset(),
     ner_rescan: bool = True,
+    surnames: "frozenset[str] | set[str]" = frozenset(),
 ) -> ValidationResult:
     """Run all three de-identification validation checks in order.
 
     Checks are applied in order: regex → reid_map → ner_rescan.
     The first failure short-circuits — subsequent checks are not run.
+    *surnames* (this patient's, from surname_words) must not remain even inside a word.
 
     Returns a ValidationResult with passed=True only when all three checks
     pass. When the NER model is not loaded, ner_rescan fails in production
@@ -172,6 +175,10 @@ def validate_deidentified(
         return ValidationResult(passed=False, failure_type="regex")
 
     if not _check_reid_map_values(text, reid_map, skip_values):
+        return ValidationResult(passed=False, failure_type="reid_map")
+
+    if any(surname in text for surname in surnames):
+        logger.warning("validation: the patient's surname remains inside a word.")
         return ValidationResult(passed=False, failure_type="reid_map")
 
     if not ner_rescan:

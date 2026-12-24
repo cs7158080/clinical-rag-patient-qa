@@ -7,6 +7,7 @@ deidentify_text(text, patient_folder_name, name_variants, reid_map, source_path)
 sweep_reid_values(text, reid_map, skip_values=frozenset()) -> str
 collect_name_variants(patient_folder_name, header_name) -> list[str]
 name_words(names) -> set[str]
+surname_words(patient_folder_name) -> set[str]
 """
 
 import logging
@@ -51,7 +52,8 @@ def deidentify_text(
     1. Hebrew NER — detects PER (persons) and ORG (institutions) entities on
        the RAW text, so offsets are valid and the model never sees tokens.
        Skipped if NER model is not loaded.
-    2. Patient name replacement — full forms → patient token, each word → own token.
+    2. Patient name replacement — full forms → patient token, each word → own token;
+       surname words also inside longer words.
     3. Regex replacement — national ID (9-digit), phone, email.
 
     Parameters
@@ -124,6 +126,10 @@ def deidentify_text(
     for word in sorted(name_words(forms), key=len, reverse=True):
         word_token = add_entity(reid_map, "PERSON", word)
         text = value_regex(word).sub(lambda m, t=word_token: m.group(1) + t, text)
+
+    # Surnames also when glued to other letters ("ולישראלי", a missing space).
+    for word in sorted(surname_words(patient_folder_name), key=len, reverse=True):
+        text = text.replace(word, add_entity(reid_map, "PERSON", word))
 
     # ------------------------------------------------------------------
     # Step 3 — regex-based PII replacement. Tokens are masked first: their
@@ -221,3 +227,14 @@ def name_words(names: "list[str] | set[str]") -> "set[str]":
             if len(word) >= 2:
                 words.add(word)
     return words
+
+
+_MIN_GLUED_SURNAME = 3  # shorter ones ("בר") occur inside hundreds of ordinary words
+
+
+def surname_words(patient_folder_name: str) -> "set[str]":
+    """Folder-name words after the first ("first-name surname"), long enough to match inside words."""
+    return {
+        w for w in name_words([" ".join((patient_folder_name or "").split()[1:])])
+        if len(w) >= _MIN_GLUED_SURNAME and is_matchable_value(w)
+    }
