@@ -160,6 +160,20 @@ def _family_a_doc_chunks(db_path: str, patient_id: str, template_type: str, doc:
     return texts + _domain_chunks(db_path, patient_id, doc['session_date'], template_type)
 
 
+def _whole_document(db_path: str, patient_id: str, template_type: str | None, doc: dict) -> list[str]:
+    """One document as a single chunk; split into chunks, the LLM answered from the first section only."""
+    findings = db.fetch_domain_findings_for_date(db_path, patient_id, doc['session_date'])
+    sections = list(doc['sections'].items()) + [
+        (f.domain_name, f.domain_text_deidentified) for f in findings
+    ]
+    parts = [f"[{name}]\n{text}" for name, text in sections if text]
+    if not parts:
+        return []
+    type_label = TYPE_LABELS.get(template_type or "", "מסמך")
+    header = f"=== {type_label} מתאריך {hebrew_date(doc['session_date'])} ==="
+    return ["\n\n".join([header, *parts])]
+
+
 def _plan_context_chunks(db_path: str, patient_id: str) -> list[str]:
     """Treatment-plan header fields (מטרת על, הערות, …), then every goals record, as dated chunks.
 
@@ -201,10 +215,7 @@ def _fetch_family_a(db_path: str, params: QueryParams) -> RetrievalResult | str:
         doc = fetch_doc(
             db_path, params.patient_id, params.template_type, params.date_from, params.date_to
         )
-        texts = (
-            _family_a_doc_chunks(db_path, params.patient_id, params.template_type, doc)
-            if doc else []
-        )
+        texts = _whole_document(db_path, params.patient_id, params.template_type, doc) if doc else []
     else:
         chunks = db.fetch_document_sections(
             db_path,
@@ -213,15 +224,13 @@ def _fetch_family_a(db_path: str, params: QueryParams) -> RetrievalResult | str:
             params.date_from,
             params.date_to,
         )
-        texts = [
-            _dated_chunk(
-                _family_a_label(params.template_type, c.section), c.session_date, c.text_deidentified
-            )
-            for c in chunks
-            if c.text_deidentified
-        ]
+        texts = []
         for doc_date in sorted({c.session_date for c in chunks}):
-            texts += _domain_chunks(db_path, params.patient_id, doc_date, params.template_type)
+            sections = {c.section: c.text_deidentified for c in chunks if c.session_date == doc_date}
+            texts += _whole_document(
+                db_path, params.patient_id, params.template_type,
+                {'session_date': doc_date, 'sections': sections},
+            )
 
     if not texts:
         return NO_RESULTS_MESSAGE

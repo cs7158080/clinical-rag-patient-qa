@@ -299,8 +299,7 @@ def test_family_a_labels_carry_document_type(db_path):                       # F
     ranged = retrieval._fetch_family_a(db_path, QueryParams(
         _PID, "summarize", template_type="diagnosis", date_from="2025-01-01", date_to="2025-01-01"))
     expected = [
-        "[אבחון — סיכום_והמלצות מתאריך 1 בינואר 2025]\nהמלצה",
-        "[אבחון — לקסיקון מתאריך 1 בינואר 2025]\nשליפה איטית",
+        "=== אבחון מתאריך 1 בינואר 2025 ===\n\n[סיכום_והמלצות]\nהמלצה\n\n[לקסיקון]\nשליפה איטית",
     ]
     assert latest.chunks == expected and ranged.chunks == expected
 
@@ -353,8 +352,8 @@ def test_first_diagnosis_is_the_earliest_document(db_path):               # F4-2
         _PID, "find_specific", template_type="diagnosis", session_limit=1, session_order="first"))
     latest = retrieval._fetch_family_a(db_path, QueryParams(
         _PID, "find_specific", template_type="diagnosis", session_limit=1))
-    assert first.chunks == ["[אבחון — סיכום_והמלצות מתאריך 1 במאי 2023]\nאבחון ראשון"]
-    assert latest.chunks == ["[אבחון — סיכום_והמלצות מתאריך 1 במאי 2025]\nאבחון חוזר"]
+    assert first.chunks == ["=== אבחון מתאריך 1 במאי 2023 ===\n\n[סיכום_והמלצות]\nאבחון ראשון"]
+    assert latest.chunks == ["=== אבחון מתאריך 1 במאי 2025 ===\n\n[סיכום_והמלצות]\nאבחון חוזר"]
 
 
 def test_pinecone_window_uses_first_dates(db_path, monkeypatch):

@@ -136,13 +136,14 @@ Do not invent a change that the documents do not state."""
 
 FAMILY_A_PROMPT = QA_SYSTEM_BASE + """
 
-The following is the full content of the document the question refers to. It was already selected:
-words such as "הראשון" or "האחרון" in the question say which document, not which section.
+The following is the document content:
 {context}
 
 Question: {question}
 
-Answer the question. If it asks in general what the document says, cover all of its sections."""
+Answer the question. The document was already selected: words such as "הראשון" or "האחרון" in the
+question say which document, not which section.
+If the question asks in general what the document says, go over every section above."""
 
 
 # ---------------------------------------------------------------------------
