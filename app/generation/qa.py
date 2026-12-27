@@ -8,7 +8,7 @@ import logging
 
 from app.query.extractor import ExtractionBlocked, extract_query_params
 from app.query.router import route
-from app.query.retrieval import retrieve
+from app.query.retrieval import hebrew_date, retrieve
 from app.storage.models import QueryParams, RetrievalResult
 from app.deidentification.reid_map import reidentify_text, load as load_reid_map
 from app.prompts.qa import (
@@ -106,7 +106,7 @@ class QueryWorkflow(Workflow):
                 before_text = '\n---\n'.join(result.chunks.get('before', []))
                 after_text = '\n---\n'.join(result.chunks.get('after', []))
                 prompt = COMPARE_PROGRESS_PROMPT.format(
-                    date_ref=params.date_from or '',
+                    date_ref=hebrew_date(params.date_from or ''),
                     context_before=before_text,
                     context_after=after_text,
                     question=question,

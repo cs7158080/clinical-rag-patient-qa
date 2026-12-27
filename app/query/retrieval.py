@@ -33,9 +33,24 @@ from app.storage.models import QueryParams, RetrievalResult
 logger = logging.getLogger(__name__)
 
 
+_HEBREW_MONTHS = (
+    "ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני",
+    "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר",
+)
+
+
+def hebrew_date(iso_date: str) -> str:
+    """'2026-10-07' → '7 באוקטובר 2026'; the LLM swapped day and month of ISO dates."""
+    try:
+        parsed = date.fromisoformat(iso_date)
+    except (TypeError, ValueError):
+        return iso_date
+    return f"{parsed.day} ב{_HEBREW_MONTHS[parsed.month - 1]} {parsed.year}"
+
+
 def _dated_chunk(label: str, session_date: str, text: str) -> str:
     """Prefix chunk text with a Hebrew date header so dates reach the LLM."""
-    return f"[{label} מתאריך {session_date}]\n{text}"
+    return f"[{label} מתאריך {hebrew_date(session_date)}]\n{text}"
 
 
 def _family_a_label(template_type: str | None, label: str) -> str:
@@ -405,8 +420,8 @@ def _fetch_goals_progress(db_path: str, params: QueryParams) -> RetrievalResult 
 
     texts = _plan_header_chunks(db_path, params.patient_id)
     for n, (goal, end, own) in enumerate(periods, 1):
-        until = f"עד היעדים הבאים ({end})" if end else "ועד היום"
-        texts.append(f"=== תקופה {n}: יעדים מתאריך {goal.session_date} {until} ===")
+        until = f"עד היעדים הבאים ({hebrew_date(end)})" if end else "ועד היום"
+        texts.append(f"=== תקופה {n}: יעדים מתאריך {hebrew_date(goal.session_date)} {until} ===")
         texts.append(_dated_chunk('יעדי טיפול', goal.session_date, goal.goals_text_deidentified))
         texts += [_dated_chunk('טיפול', s.session_date, s.session_text_deidentified) for s in own]
 
@@ -437,12 +452,13 @@ def _fetch_compare_documents(db_path: str, params: QueryParams) -> RetrievalResu
     if missing:
         return MISSING_DOCUMENT_FOR_COMPARE.format(document=" ו".join(missing))
     if docs['diagnosis']['session_date'] == docs['clinic_visit_summary']['session_date']:
-        return SAME_DATE_DOCUMENTS_MESSAGE.format(date=docs['diagnosis']['session_date'])
+        return SAME_DATE_DOCUMENTS_MESSAGE.format(
+            date=hebrew_date(docs['diagnosis']['session_date']))
 
     texts = []
     ordered = sorted(docs.items(), key=lambda item: item[1]['session_date'])
     for n, (template_type, doc) in enumerate(ordered, 1):
-        texts.append(f"=== מסמך {n}: {TYPE_LABELS[template_type]} מתאריך {doc['session_date']} ===")
+        texts.append(f"=== מסמך {n}: {TYPE_LABELS[template_type]} מתאריך {hebrew_date(doc['session_date'])} ===")
         texts += _family_a_doc_chunks(db_path, params.patient_id, template_type, doc)
 
     logger.info(
