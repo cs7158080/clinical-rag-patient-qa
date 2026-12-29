@@ -131,7 +131,8 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
 │   └── ui/                 # Gradio interface
 ├── evaluation/             # LLM-as-judge evaluation runner
 ├── tests/                  # Unit and E2E tests (synthetic data only)
-├── scripts/                # Dev tools: release ZIP build, ingestion dry run, egress audit
+├── automation_tests/       # Automatic privacy check: synthetic patients, run and search what is sent
+├── scripts/                # Dev tools: release ZIP build, ingestion dry run, NER evaluation
 ├── models/                 # ONNX NER model (`python -m app.setup ner`), gitignored; shipped in the release ZIP
 ├── data/                   # Runtime data (SQLite DB, re-id map) — gitignored
 ├── logs/                   # Rotating log files — gitignored

@@ -42,3 +42,6 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+
+# Everything the privacy check recorded (automation_tests/privacy/check_privacy.py)
+automation_tests/privacy/sent.txt
