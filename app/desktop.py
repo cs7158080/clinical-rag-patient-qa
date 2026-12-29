@@ -84,14 +84,14 @@ LOADING_HTML = """<!doctype html><html dir="rtl" lang="he"><head><meta charset="
 <style>
 body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;
   justify-content:center;gap:28px;font-family:'Segoe UI',Arial,sans-serif;
-  background:#F8F9FA;color:#2D3748}
+  background:#0D4A5A;color:#FFFFFF}
 h1{margin:0;font-size:28px;font-weight:700}
-.spinner{width:44px;height:44px;border:4px solid #E2E8F0;border-top-color:#5B9BB5;
+.spinner{width:44px;height:44px;border:4px solid #1B6072;border-top-color:#F0B04F;
   border-radius:50%;animation:spin 0.9s linear infinite}
-p{margin:0;font-size:18px;color:#718096}
+p{margin:0;font-size:18px;color:#D8E8EB}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style></head><body>
-<h1>👤 מערכת שאלות ותשובות — תיקי מטופלים</h1>
+<h1>מערכת שאלות ותשובות — תיקי מטופלים</h1>
 <div class="spinner"></div>
 <p>המערכת נטענת, רק רגע…</p>
 </body></html>"""
@@ -261,7 +261,7 @@ def run() -> int:
     finally:
         if "app" in state:
             state["app"].close()
-            logger.info("Gradio server stopped")
+            logger.info("Server stopped")
 
 
 if __name__ == "__main__":

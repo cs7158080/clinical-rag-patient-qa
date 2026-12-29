@@ -60,6 +60,9 @@ class AppConfig:
     # "production" — fail-closed de-id gate | "test" — proceed without NER
     run_mode: str
 
+    # "react" — FastAPI + React | "gradio" — the previous UI, kept as a fallback
+    ui: str
+
     # Sub-configs
     pinecone: PineconeConfig
     cohere: CohereConfig
@@ -152,6 +155,10 @@ def get_config(config_path: str = "config.yaml", env_path: str = ".env") -> AppC
             "Must be 'production' or 'test'."
         )
 
+    ui = str(raw.get("ui", "react")).lower()
+    if ui not in ("react", "gradio"):
+        raise ValueError(f"Invalid config key 'ui': '{ui}'. Must be 'react' or 'gradio'.")
+
     # patients_root: a single string or a list of strings (duplicates removed)
     roots_raw = _require_key(raw, "patients_root", "patients_root")
     if isinstance(roots_raw, str) and roots_raw.strip():
@@ -174,6 +181,7 @@ def get_config(config_path: str = "config.yaml", env_path: str = ".env") -> AppC
         logs_dir=raw.get("logs_dir", "./logs"),
         models_dir=raw.get("models_dir", "./models"),
         run_mode=run_mode,
+        ui=ui,
         pinecone=pinecone_cfg,
         cohere=cohere_cfg,
         anthropic=anthropic_cfg,

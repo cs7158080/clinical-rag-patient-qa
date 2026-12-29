@@ -35,6 +35,7 @@ REQUIRED_CODE = [
     ".env.example",
     "config.yaml",
     "app/desktop.py",
+    "app/ui/web/index.html",
 ]
 REQUIRED = REQUIRED_CODE + [
     f"models/{MODEL_SUBDIR}/model.onnx",

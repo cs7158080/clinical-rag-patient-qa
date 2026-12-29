@@ -12,6 +12,11 @@ models_dir: "./models"
 # test       — ingestion proceeds without NER, with a prominent warning.
 run_mode: "production"
 
+# ui: "react" | "gradio"
+# react  — the current interface.
+# gradio — the previous interface, kept as a fallback. Restart the app after a change.
+ui: "react"
+
 pinecone:
   index_name: "rag-index"
   dimension: 1024

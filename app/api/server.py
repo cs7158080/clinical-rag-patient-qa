@@ -1,0 +1,149 @@
+"""FastAPI app: the JSON API plus the built React UI (app/ui/web), on localhost only."""
+import logging
+import mimetypes
+import os
+import threading
+from typing import Literal, Optional
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.api import actions
+from app.api.actions import ActionContext
+
+logger = logging.getLogger(__name__)
+
+WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "web")
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+# Answers hold patient data: the page may not contact any other address.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self' data:; frame-ancestors 'none'"
+)
+
+# The Windows registry can map .js to text/plain, and browsers then refuse to run the UI.
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ext)
+
+
+class Patient(BaseModel):
+    id: str
+    name: str
+
+
+class FileList(BaseModel):
+    files: list[str]
+    message: str
+
+
+class OpenFileRequest(BaseModel):
+    file: str
+
+
+class ActionReply(BaseModel):
+    ok: bool
+    message: str
+
+
+class QuestionRequest(BaseModel):
+    patient_id: str
+    question: str
+
+
+class AnswerReply(BaseModel):
+    ok: bool
+    answer: str
+
+
+class LoadItem(BaseModel):
+    name: str
+    status: Literal["ok", "skipped", "ignored", "blocked", "error"]
+    message: str
+    warnings: list[str]
+
+
+class LoadReply(BaseModel):
+    ok: bool
+    summary: str
+    items: list[LoadItem]
+    notice: str
+
+
+class LastLoad(BaseModel):
+    at: Optional[str]
+
+
+def create_api(ctx: ActionContext, web_dir: str = WEB_DIR) -> FastAPI:
+    # No /docs page: it loads its scripts from a public CDN.
+    api = FastAPI(title="Clinical Q&A", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @api.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        # Another website open in a browser must not be able to trigger actions here.
+        origin = request.headers.get("origin")
+        if origin and origin != f"http://{request.headers.get('host')}":
+            return JSONResponse({"detail": "forbidden origin"}, status_code=403)
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"  # patient data; and new UI after an update
+        response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        return response
+
+    api.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+    @api.get("/api/patients")
+    def get_patients() -> list[Patient]:
+        return actions.list_patients(ctx)
+
+    @api.get("/api/patients/{patient_id}/files")
+    def get_files(patient_id: str) -> FileList:
+        return actions.list_files(ctx, patient_id)
+
+    @api.post("/api/patients/{patient_id}/files/open")
+    def post_open_file(patient_id: str, body: OpenFileRequest) -> ActionReply:
+        return actions.open_file(ctx, patient_id, body.file)
+
+    @api.post("/api/questions")
+    async def post_question(body: QuestionRequest) -> AnswerReply:
+        return await actions.ask(ctx, body.patient_id, body.question)
+
+    @api.get("/api/load")
+    def get_last_load() -> LastLoad:
+        return {"at": actions.last_load(ctx)}
+
+    @api.post("/api/load")
+    async def post_load() -> LoadReply:
+        return await actions.load_files(ctx)
+
+    api.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
+    return api
+
+
+class ApiServer:
+    """Runs the API; offers the two methods the launchers use on a Gradio app (launch, close)."""
+
+    def __init__(self, api: FastAPI):
+        self.api = api
+        self._server: Optional[uvicorn.Server] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def launch(self, server_name: str, server_port: int, prevent_thread_lock: bool = False, **_gradio_only):
+        # log_config=None: uvicorn's own config needs a console, which pythonw.exe lacks.
+        self._server = uvicorn.Server(uvicorn.Config(
+            self.api, host=server_name, port=server_port, log_config=None, access_log=False
+        ))
+        if not prevent_thread_lock:
+            self._server.run()
+            return
+        self._thread = threading.Thread(target=self._server.run, name="api-server", daemon=True)
+        self._thread.start()
+
+    def close(self, timeout_s: float = 5) -> None:
+        if self._server:
+            self._server.should_exit = True
+        if self._thread:
+            self._thread.join(timeout_s)

@@ -578,6 +578,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "cohere" },
+    { name = "fastapi" },
     { name = "gradio" },
     { name = "llama-index-core" },
     { name = "llama-index-embeddings-cohere" },
@@ -593,6 +594,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "transformers" },
     { name = "truststore" },
+    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
@@ -611,6 +613,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.30.0" },
     { name = "cohere", specifier = ">=5.0.0" },
+    { name = "fastapi", specifier = ">=0.115.0" },
     { name = "gradio", specifier = ">=4.0.0" },
     { name = "hf-xet", marker = "extra == 'setup'", specifier = ">=0.1.0" },
     { name = "llama-index-core", specifier = ">=0.10.0" },
@@ -628,6 +631,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'setup'", specifier = ">=2.6.0,<2.9.0" },
     { name = "transformers", specifier = ">=4.40.0" },
     { name = "truststore", specifier = ">=0.10.5" },
+    { name = "uvicorn", specifier = ">=0.30.0" },
 ]
 provides-extras = ["setup"]
 
