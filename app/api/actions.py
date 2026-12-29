@@ -1,7 +1,6 @@
 """UI actions behind the HTTP API.
 
-Same behaviour and Hebrew messages as the Gradio handlers in app/ui/gradio_app.py, which stays
-as the fallback UI (config.yaml: ui). All clinical logic lives in the engine modules called here.
+All clinical logic lives in the engine modules called here.
 """
 import asyncio
 import json

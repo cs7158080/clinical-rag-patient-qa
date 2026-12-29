@@ -113,7 +113,8 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
 3. **Roll back** by hand: `update.bat /rollback` restores the code from the last backup (not
    `data/` — its pre-update copy stays in the backup folder).
 
-**Developers:** `start.bat` still runs the app with a console; open `http://localhost:7860`.
+**Developers:** `start.bat` still runs the app with a console; open the address it prints. The part after
+`#` is the access token: it is new on every start, and the API refuses requests without it.
 
 ### User interface
 
@@ -123,14 +124,12 @@ committed in `app/ui/web`, because client machines have no Node. After changing 
 ```
 cd frontend
 npm ci
-npm run dev      # live reload on http://localhost:5173, needs the app running on port 7860
+npm run dev      # live reload on http://localhost:5173, needs the app running; add the same #token
 npm test
 npm run build    # writes app/ui/web - commit it together with the source
 ```
 
-The previous Gradio UI is kept as a fallback: set `ui: "gradio"` in `config.yaml` and restart.
-
-- Tab 1 (Q&A): select a patient, type a question in Hebrew, click Submit.
+Screens: questions and answers, loading files, and the patient's files.
 
 ## Directory structure
 
@@ -144,7 +143,7 @@ The previous Gradio UI is kept as a fallback: set `ui: "gradio"` in `config.yaml
 │   ├── generation/         # Q&A workflow and generate-summary workflow
 │   ├── prompts/            # All prompt templates (centralized)
 │   ├── api/                # FastAPI layer served to the React UI
-│   └── ui/                 # Built React UI (web/), file listing, fallback Gradio UI
+│   └── ui/                 # Built React UI (web/), file listing
 ├── frontend/               # React source (not shipped to the client)
 ├── evaluation/             # LLM-as-judge evaluation runner
 ├── tests/                  # Unit and E2E tests (synthetic data only)

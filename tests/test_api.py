@@ -1,4 +1,4 @@
-"""HTTP API behind the React UI: same behaviour as the Gradio handlers, plus localhost guards."""
+"""HTTP API behind the React UI: replies, messages and localhost guards."""
 import asyncio
 import os
 from types import SimpleNamespace
@@ -32,9 +32,16 @@ def web_dir(tmp_path):
     return str(web)
 
 
+TOKEN = "test-token"
+
+
+def make_client(ctx, web_dir, headers=None):
+    return TestClient(create_api(ctx, TOKEN, web_dir), base_url="http://127.0.0.1:7860", headers=headers)
+
+
 @pytest.fixture
 def client(ctx, web_dir):
-    return TestClient(create_api(ctx, web_dir), base_url="http://127.0.0.1:7860")
+    return make_client(ctx, web_dir, {"X-App-Token": TOKEN})
 
 
 def _patient_id(client, name):
@@ -185,17 +192,29 @@ def test_other_sites_are_refused(client):
     assert client.get("/api/patients", headers={"Origin": "http://127.0.0.1:7860"}).status_code == 200
 
 
+@pytest.mark.parametrize("headers", [{}, {"X-App-Token": ""}, {"X-App-Token": "wrong"}])
+def test_every_api_address_needs_the_token(ctx, web_dir, headers):
+    client = make_client(ctx, web_dir, headers)
+    api = [(m, r.path) for r in client.app.routes if r.path.startswith("/api/") for m in r.methods]
+    assert len(api) == 6
+    for method, path in api:
+        assert client.request(method, path).status_code == 403
+    assert not os.path.exists(ctx.reid_map_path)  # refused before any work was done
+    assert client.get("/").status_code == 200  # the page itself holds no data
+
+
 def test_script_type_survives_a_mimetypes_reset(ctx, web_dir):
     import mimetypes
-    mimetypes.init()  # importing Gradio does this
-    client = TestClient(create_api(ctx, web_dir), base_url="http://127.0.0.1:7860")
-    assert client.get("/app.js").headers["content-type"].startswith("text/javascript")
+    mimetypes.init()  # other libraries do this
+    assert make_client(ctx, web_dir).get("/app.js").headers["content-type"].startswith("text/javascript")
 
 
 def test_ui_is_served_with_script_type_and_not_cached(client):
     page = client.get("/")
     assert "ui" in page.text and page.headers["cache-control"] == "no-store"
-    assert "default-src 'self'" in page.headers["content-security-policy"]
+    policy = page.headers["content-security-policy"]
+    assert all(rule in policy for rule in ("default-src 'self'", "form-action 'none'", "base-uri 'none'"))
+    assert page.headers["x-content-type-options"] == "nosniff"
     assert client.get("/app.js").headers["content-type"].startswith("text/javascript")
 
 
@@ -206,8 +225,8 @@ def test_server_starts_in_background_and_closes(ctx, web_dir):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = ApiServer(create_api(ctx, web_dir))
-    server.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True)
+    server = ApiServer(create_api(ctx, TOKEN, web_dir))
+    server.launch("127.0.0.1", port, background=True)
     try:
         assert wait_until_up(f"http://127.0.0.1:{port}/", timeout_s=10)
     finally:

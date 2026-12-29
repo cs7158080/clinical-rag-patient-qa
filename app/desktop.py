@@ -16,6 +16,7 @@ Started by the desktop shortcut (created by setup.bat):
 import ctypes
 import logging
 import os
+import secrets
 import socket
 import sys
 import time
@@ -196,6 +197,21 @@ def startup_warnings(config, pinecone_ok: bool) -> list[str]:
     return warnings
 
 
+def keep_window_on_app(window, app_url: str) -> None:
+    """Refuse to open any other address in the window, e.g. a link dropped on it."""
+    from System import Action
+
+    def on_navigation(_sender, args):
+        if not str(args.Uri).startswith(app_url):
+            args.Cancel = True
+            logger.warning("Blocked navigation away from the app")
+
+    def attach():
+        window.native.webview.NavigationStarting += on_navigation
+
+    window.native.Invoke(Action(attach))  # WebView2 may only be touched on the UI thread
+
+
 def _log_failure() -> None:
     traceback.print_exc()  # logs/desktop.log under pythonw (works before logging is set up)
     logger.exception("Desktop startup failed")
@@ -207,20 +223,24 @@ def boot(window, state: dict) -> None:
         config = load_config()
         from app.logging_setup import setup_logging
         setup_logging(config)
-        from app.main import SERVER_HOST, SERVER_PORT, create_app, launch_kwargs
+        from app.main import SERVER_HOST, SERVER_PORT, create_app
 
         # We hold the single-instance mutex, so a busy port means another program.
         if port_in_use(SERVER_HOST, SERVER_PORT):
             raise StartupError(MSG_PORT_BUSY.format(port=SERVER_PORT))
 
-        app, pinecone_ok = create_app(config)
+        token = secrets.token_urlsafe(32)
+        app, pinecone_ok = create_app(config, token)
         state["app"] = app
-        app.launch(**launch_kwargs(config), prevent_thread_lock=True, inbrowser=False, quiet=True)
+        app.launch(SERVER_HOST, SERVER_PORT, background=True)
 
         url = f"http://{SERVER_HOST}:{SERVER_PORT}/"
         if not wait_until_up(url):
             raise StartupError(MSG_SERVER_TIMEOUT.format(seconds=STARTUP_TIMEOUT_S))
-        window.load_url(url)
+        keep_window_on_app(window, url)
+        # After "#", so the browser never sends it to the server. Not pywebview's own token:
+        # pywebview gives that one to every page shown in the window.
+        window.load_url(f"{url}#{token}")
         logger.info("Desktop window loaded %s", url)
 
         for warning in startup_warnings(config, pinecone_ok):
@@ -267,6 +287,6 @@ def run() -> int:
 if __name__ == "__main__":
     exit_code = run()
     logging.shutdown()
-    # Hard exit: lingering non-daemon threads (Pinecone, gradio) must not keep a
+    # Hard exit: lingering non-daemon threads (Pinecone) must not keep a
     # hidden pythonw process alive — it would hold the mutex and block the next launch.
     os._exit(exit_code)

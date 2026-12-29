@@ -24,7 +24,7 @@ BACKUP_DIR = "backups"
 MAX_BACKUPS = 3
 REQUIRED = ("VERSION", "setup.bat", "update.bat", "pyproject.toml", "uv.lock", "app/desktop.py")
 SERVER_HOST = "127.0.0.1"
-SERVER_PORT = 7860  # = app.main.SERVER_PORT; importing app.main would load gradio
+SERVER_PORT = 7860  # = app.main.SERVER_PORT; importing app.main loads the whole app
 NO_DIALOG_ENV = "CLINICALQA_NO_DIALOG"
 
 NOTIFY_MESSAGES = {

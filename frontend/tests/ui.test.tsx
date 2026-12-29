@@ -5,6 +5,11 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest"
 import App from "../src/App"
 import { Answer } from "../src/features/answer"
 
+// Runs before the imports above: the page reads its token once, when it loads.
+vi.hoisted(() => {
+  location.hash = "#secret"
+})
+
 const PATIENTS = [
   { id: "a", name: "אברהם לוי" },
   { id: "b", name: "רבקה כהן" },
@@ -49,6 +54,26 @@ beforeAll(() => {
 })
 
 afterEach(cleanup)
+
+test("every request carries the token, and the address no longer does", async () => {
+  const fetchMock = serve({
+    "POST /api/questions": () => json({ ok: true, answer: "בן שבע" }),
+  })
+  render(<App />)
+  await screen.findByText("אברהם לוי")
+  await ask("מה הגיל?")
+  await screen.findByText("בן שבע")
+  expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3)
+  for (const [, init] of fetchMock.mock.calls)
+    expect(new Headers(init?.headers).get("X-App-Token")).toBe("secret")
+  expect(location.href).not.toContain("secret")
+})
+
+test("a window without a valid token says to reopen the app", async () => {
+  serve({ "GET /api/patients": () => json({}, 403) })
+  render(<App />)
+  expect(await screen.findByText(/בלי הרשאת גישה/)).toBeTruthy()
+})
 
 test("an answer never shows links, images or scripts", () => {
   const { container } = render(

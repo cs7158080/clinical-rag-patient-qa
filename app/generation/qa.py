@@ -67,7 +67,7 @@ class QueryWorkflow(Workflow):
 
     @step
     async def extract_step(self, ctx: Context, ev: QueryStartEvent) -> Union[QueryParamsEvent, StopEvent]:
-        # Sync API calls run in a worker thread so they don't block Gradio's event loop (T6, item 32).
+        # Sync API calls run in a worker thread so they don't block the server's event loop (T6, item 32).
         try:
             params = await asyncio.to_thread(extract_query_params, ev.question, ev.patient_id, self._config)
         except ExtractionBlocked as e:

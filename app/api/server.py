@@ -2,6 +2,7 @@
 import logging
 import mimetypes
 import os
+import secrets
 import threading
 from typing import Literal, Optional
 
@@ -22,7 +23,7 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 # Answers hold patient data: the page may not contact any other address.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "font-src 'self' data:; frame-ancestors 'none'"
+    "font-src 'self' data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
 )
 
 UI_FILE_TYPES = (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"))
@@ -75,9 +76,10 @@ class LastLoad(BaseModel):
     at: Optional[str]
 
 
-def create_api(ctx: ActionContext, web_dir: str = WEB_DIR) -> FastAPI:
+def create_api(ctx: ActionContext, token: str, web_dir: str = WEB_DIR) -> FastAPI:
+    """*token* is new on every start and known only to the app's own page."""
     # The Windows registry can map .js to text/plain, and browsers then refuse to run the UI.
-    # Set here and not at import: importing Gradio resets the mimetypes table.
+    # Set here and not at import: other libraries may reset the mimetypes table.
     for mime_type, extension in UI_FILE_TYPES:
         mimetypes.add_type(mime_type, extension)
 
@@ -85,15 +87,21 @@ def create_api(ctx: ActionContext, web_dir: str = WEB_DIR) -> FastAPI:
     api = FastAPI(title="Clinical Q&A", docs_url=None, redoc_url=None, openapi_url=None)
 
     @api.middleware("http")
-    async def same_origin_only(request: Request, call_next):
+    async def guard_requests(request: Request, call_next):
         # Another website open in a browser must not be able to trigger actions here.
         origin = request.headers.get("origin")
         if origin and origin != f"http://{request.headers.get('host')}":
             return JSONResponse({"detail": "forbidden origin"}, status_code=403)
+        # Origin is missing on some requests and on every other program's; the token is not.
+        is_api = request.url.path.startswith("/api/")
+        sent = request.headers.get("x-app-token", "")
+        if is_api and not secrets.compare_digest(sent.encode(), token.encode()):
+            return JSONResponse({"detail": "missing or wrong token"}, status_code=403)
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/api/"):
+        if is_api or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"  # patient data; and new UI after an update
         response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
@@ -127,19 +135,19 @@ def create_api(ctx: ActionContext, web_dir: str = WEB_DIR) -> FastAPI:
 
 
 class ApiServer:
-    """Runs the API; offers the two methods the launchers use on a Gradio app (launch, close)."""
+    """Runs the API, in the calling thread or in the background."""
 
     def __init__(self, api: FastAPI):
         self.api = api
         self._server: Optional[uvicorn.Server] = None
         self._thread: Optional[threading.Thread] = None
 
-    def launch(self, server_name: str, server_port: int, prevent_thread_lock: bool = False, **_gradio_only):
+    def launch(self, host: str, port: int, background: bool = False) -> None:
         # log_config=None: uvicorn's own config needs a console, which pythonw.exe lacks.
         self._server = uvicorn.Server(uvicorn.Config(
-            self.api, host=server_name, port=server_port, log_config=None, access_log=False
+            self.api, host=host, port=port, log_config=None, access_log=False
         ))
-        if not prevent_thread_lock:
+        if not background:
             self._server.run()
             return
         self._thread = threading.Thread(target=self._server.run, name="api-server", daemon=True)
