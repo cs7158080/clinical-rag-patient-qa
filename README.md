@@ -131,7 +131,6 @@ npm run build    # writes app/ui/web - commit it together with the source
 The previous Gradio UI is kept as a fallback: set `ui: "gradio"` in `config.yaml` and restart.
 
 - Tab 1 (Q&A): select a patient, type a question in Hebrew, click Submit.
-- Tab 2 (Generate summary): select a patient and a session date, click Generate to create a clinic visit summary `.docx` in the patient folder.
 
 ## Directory structure
 

@@ -25,9 +25,7 @@ CONTENT_SECURITY_POLICY = (
     "font-src 'self' data:; frame-ancestors 'none'"
 )
 
-# The Windows registry can map .js to text/plain, and browsers then refuse to run the UI.
-for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2")):
-    mimetypes.add_type(_type, _ext)
+UI_FILE_TYPES = (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"))
 
 
 class Patient(BaseModel):
@@ -78,6 +76,11 @@ class LastLoad(BaseModel):
 
 
 def create_api(ctx: ActionContext, web_dir: str = WEB_DIR) -> FastAPI:
+    # The Windows registry can map .js to text/plain, and browsers then refuse to run the UI.
+    # Set here and not at import: importing Gradio resets the mimetypes table.
+    for mime_type, extension in UI_FILE_TYPES:
+        mimetypes.add_type(mime_type, extension)
+
     # No /docs page: it loads its scripts from a public CDN.
     api = FastAPI(title="Clinical Q&A", docs_url=None, redoc_url=None, openapi_url=None)
 

@@ -21,21 +21,43 @@ type Filter = LoadStatus | "all" | "warnings"
 const STATUSES: {
   id: LoadStatus
   label: string
+  /** the status of one file */
+  single: string
   icon: LucideIcon
   color: string
 }[] = [
-  { id: "error", label: "שגיאות", icon: CircleX, color: "text-destructive" },
-  { id: "blocked", label: "חסומים", icon: Ban, color: "text-destructive" },
-  { id: "ok", label: "נטענו", icon: CircleCheck, color: "text-success" },
+  {
+    id: "error",
+    label: "שגיאות",
+    single: "שגיאה",
+    icon: CircleX,
+    color: "text-destructive",
+  },
+  {
+    id: "blocked",
+    label: "חסומים",
+    single: "חסום",
+    icon: Ban,
+    color: "text-destructive",
+  },
+  {
+    id: "ok",
+    label: "נטענו",
+    single: "נטען",
+    icon: CircleCheck,
+    color: "text-success",
+  },
   {
     id: "ignored",
     label: "דולגו",
+    single: "דולג",
     icon: SkipForward,
     color: "text-muted-foreground",
   },
   {
     id: "skipped",
     label: "ללא שינוי",
+    single: "ללא שינוי",
     icon: CircleDashed,
     color: "text-muted-foreground",
   },
@@ -168,19 +190,16 @@ function Report({ reply }: { reply: LoadReply }) {
 function ReportRow({ item }: { item: LoadItem }) {
   const {
     icon: Icon,
-    label,
+    single,
     color,
   } = STATUSES.find(({ id }) => id === item.status)!
   return (
     <li className="flex gap-3 px-5 py-3 [contain-intrinsic-size:auto_3.25rem] [content-visibility:auto]">
-      <Icon
-        role="img"
-        aria-label={label}
-        className={cn("mt-1 size-5 shrink-0", color)}
-      />
+      <Icon aria-hidden="true" className={cn("mt-1 size-5 shrink-0", color)} />
       <div className="min-w-0 wrap-anywhere">
         <p>
           <bdi className="font-semibold">{item.name}</bdi>
+          <span className={cn("ms-2 text-sm", color)}>{single}</span>
         </p>
         {item.message && <p className={cn("text-sm", color)}>{item.message}</p>}
         {item.warnings.map((warning, index) => (

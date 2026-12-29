@@ -63,7 +63,7 @@ export function PatientPicker({
               placeholder="חיפוש לפי שם…"
               aria-label="חיפוש מטופל/ת"
             />
-            <CommandList className="max-h-80">
+            <CommandList label="מטופלים" className="max-h-80">
               <CommandEmpty>לא נמצא מטופל/ת בשם הזה</CommandEmpty>
               <CommandGroup>
                 {patients?.map((patient) => (

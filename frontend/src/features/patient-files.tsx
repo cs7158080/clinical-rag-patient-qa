@@ -8,7 +8,7 @@ import {
 } from "lucide-react"
 import { useEffect, useState } from "react"
 
-import { api, UNREACHABLE, type FileList } from "@/lib/api"
+import { api, failureMessage, type FileList } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 function iconFor(name: string) {
@@ -38,7 +38,7 @@ export function PatientFiles({ patientId }: { patientId: string }) {
     let current = true
     api
       .files(patientId)
-      .catch(() => ({ files: [], message: UNREACHABLE }))
+      .catch((error) => ({ files: [], message: failureMessage(error) }))
       .then((reply) => current && setList(reply))
     return () => {
       current = false
@@ -50,7 +50,7 @@ export function PatientFiles({ patientId }: { patientId: string }) {
     setStatus(
       await api
         .openFile(patientId, file)
-        .catch(() => ({ ok: false, message: UNREACHABLE }))
+        .catch((error) => ({ ok: false, message: failureMessage(error) }))
     )
   }
 

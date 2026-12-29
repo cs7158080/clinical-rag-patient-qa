@@ -7,7 +7,7 @@ import { LoadFiles } from "@/features/load-files"
 import { PatientFiles } from "@/features/patient-files"
 import { PatientPicker } from "@/features/patient-picker"
 import { Questions } from "@/features/questions"
-import { api, UNREACHABLE, type LoadReply, type Patient } from "@/lib/api"
+import { api, failureMessage, type LoadReply, type Patient } from "@/lib/api"
 import { addEntry, answerEntry, type History } from "@/lib/history"
 
 const TABS = [
@@ -37,9 +37,9 @@ export default function App() {
         list.some((p) => p.id === id) ? id : (list[0]?.id ?? "")
       )
       setError("")
-    } catch {
+    } catch (error) {
       setPatients((list) => list ?? [])
-      setError(UNREACHABLE)
+      setError(failureMessage(error))
     }
   }, [])
 
@@ -76,7 +76,7 @@ export default function App() {
     )
     const reply = await api
       .ask(askedPatient, question)
-      .catch(() => ({ ok: false, answer: UNREACHABLE }))
+      .catch((error) => ({ ok: false, answer: failureMessage(error) }))
     setHistory((h) => answerEntry(h, askedPatient, id, reply))
     setAsking(false)
   }
@@ -84,9 +84,12 @@ export default function App() {
   async function load() {
     setLoading(true)
     setLoadReply(null)
-    const reply = await api
-      .load()
-      .catch(() => ({ ok: false, summary: UNREACHABLE, items: [], notice: "" }))
+    const reply = await api.load().catch((error) => ({
+      ok: false,
+      summary: failureMessage(error),
+      items: [],
+      notice: "",
+    }))
     setLoadReply(reply)
     setLoading(false)
     await Promise.all([fetchLastLoad(), fetchPatients()])

@@ -1,4 +1,10 @@
-import { Check, ChevronDown, Copy, CornerDownLeft } from "lucide-react"
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  CornerDownLeft,
+  RotateCcw,
+} from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import { VoiceWave } from "@/components/voice-wave"
@@ -127,7 +133,12 @@ export function Questions({
         <ol className="space-y-3" aria-label="שאלות ותשובות, מהחדשה לישנה">
           {entries.map((entry, index) => (
             <li key={entry.id}>
-              <EntryCard entry={entry} latest={index === 0} />
+              <EntryCard
+                entry={entry}
+                latest={index === 0}
+                busy={busy}
+                onRetry={() => onAsk(entry.question)}
+              />
             </li>
           ))}
         </ol>
@@ -136,7 +147,17 @@ export function Questions({
   )
 }
 
-function EntryCard({ entry, latest }: { entry: Entry; latest: boolean }) {
+function EntryCard({
+  entry,
+  latest,
+  busy,
+  onRetry,
+}: {
+  entry: Entry
+  latest: boolean
+  busy: boolean
+  onRetry: () => void
+}) {
   const [toggled, setToggled] = useState<boolean | null>(null)
   const open = toggled ?? latest
   const bodyId = `answer-${entry.id}`
@@ -187,9 +208,20 @@ function EntryCard({ entry, latest }: { entry: Entry; latest: boolean }) {
             <CopyButton text={entry.answer} />
           </>
         ) : (
-          <p className="font-semibold whitespace-pre-line text-destructive">
-            {entry.answer}
-          </p>
+          <>
+            <p className="font-semibold whitespace-pre-line text-destructive">
+              {entry.answer}
+            </p>
+            <Button
+              variant="outline"
+              className="mt-4"
+              disabled={busy}
+              onClick={onRetry}
+            >
+              <RotateCcw aria-hidden="true" />
+              שאלי שוב
+            </Button>
+          </>
         )}
       </div>
     </article>

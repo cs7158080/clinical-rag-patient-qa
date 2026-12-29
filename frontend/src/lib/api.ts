@@ -14,7 +14,16 @@ export type LoadReply = {
   notice: string
 }
 
-export const UNREACHABLE = "המערכת אינה מגיבה. סגרי אותה ופתחי מחדש."
+const UNREACHABLE = "המערכת אינה מגיבה. סגרי אותה ופתחי מחדש."
+const SERVER_ERROR =
+  "אירעה שגיאה במערכת, והפרטים נרשמו ביומן. אם היא חוזרת, יש לפנות לתמיכה."
+
+class ServerError extends Error {}
+
+/** The server answering with an error is not the same as no server at all. */
+export function failureMessage(error: unknown) {
+  return error instanceof ServerError ? SERVER_ERROR : UNREACHABLE
+}
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
@@ -27,7 +36,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
           body: JSON.stringify(body),
         }
   )
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.ok) throw new ServerError(`HTTP ${response.status}`)
   return response.json()
 }
 

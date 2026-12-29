@@ -54,10 +54,14 @@ def _sync_patients(ctx: ActionContext) -> None:
         if not os.path.isdir(root):
             logger.warning("patients root does not exist: %s", root)
             continue
-        for entry in os.scandir(root):
-            if entry.is_dir():
-                patient_id = token_to_hash(add_entity(reid_map, "PERSON", entry.name))
-                db.upsert_patient_metadata(ctx.db_path, patient_id, "display_name", entry.name)
+        try:
+            folders = [entry for entry in os.scandir(root) if entry.is_dir()]
+        except OSError as e:
+            logger.error("Cannot read patients root %s: %s", root, e)
+            continue
+        for entry in folders:
+            patient_id = token_to_hash(add_entity(reid_map, "PERSON", entry.name))
+            db.upsert_patient_metadata(ctx.db_path, patient_id, "display_name", entry.name)
     # IDs are random, so a new folder's ID must be saved or it is lost.
     if len(reid_map) != entries_before:
         save_reid_map(ctx.reid_map_path, reid_map)
@@ -65,8 +69,9 @@ def _sync_patients(ctx: ActionContext) -> None:
 
 def list_patients(ctx: ActionContext) -> list[dict]:
     # A running load holds its own copy of the map and would overwrite IDs saved now.
-    if not _load_lock.locked():
-        with _map_lock:
+    # Checked inside _map_lock: a load that starts after the check waits, then reads the saved map.
+    with _map_lock:
+        if not _load_lock.locked():
             _sync_patients(ctx)
     return [{"id": p["patient_id"], "name": p["display_name"]} for p in db.get_patient_list(ctx.db_path)]
 

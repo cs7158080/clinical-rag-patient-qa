@@ -148,10 +148,48 @@ def test_second_load_is_refused_while_one_runs(ctx, monkeypatch):
     assert first["ok"] and second["summary"] == actions.MSG_LOAD_RUNNING
 
 
+def test_no_new_ids_when_a_load_starts_while_the_map_is_busy(ctx, monkeypatch):
+    loading = asyncio.Lock()
+    monkeypatch.setattr(actions, "_load_lock", loading)
+
+    class LoadStartsWhileWaiting:
+        def __enter__(self):
+            asyncio.run(loading.acquire())
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(actions, "_map_lock", LoadStartsWhileWaiting())
+    actions.list_patients(ctx)
+    assert not os.path.exists(ctx.reid_map_path)
+
+
+def test_unreadable_root_does_not_hide_the_other_patients(client, ctx, tmp_path, monkeypatch):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    ctx.config.patients_roots.insert(0, str(locked))
+    real_scandir = os.scandir
+
+    def scandir(path):
+        if path == str(locked):
+            raise PermissionError(path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(actions.os, "scandir", scandir)
+    assert [p["name"] for p in client.get("/api/patients").json()] == ["אברהם לוי", "רבקה כהן"]
+
+
 def test_other_sites_are_refused(client):
     assert client.post("/api/load", headers={"Origin": "http://evil.example"}).status_code == 403
     assert client.get("/api/patients", headers={"Host": "evil.example"}).status_code == 400
     assert client.get("/api/patients", headers={"Origin": "http://127.0.0.1:7860"}).status_code == 200
+
+
+def test_script_type_survives_a_mimetypes_reset(ctx, web_dir):
+    import mimetypes
+    mimetypes.init()  # importing Gradio does this
+    client = TestClient(create_api(ctx, web_dir), base_url="http://127.0.0.1:7860")
+    assert client.get("/app.js").headers["content-type"].startswith("text/javascript")
 
 
 def test_ui_is_served_with_script_type_and_not_cached(client):
