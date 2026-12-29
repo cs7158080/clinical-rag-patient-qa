@@ -17,7 +17,7 @@ import logging
 import os
 import traceback
 from datetime import date
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 from llama_index.core.workflow import (  # type: ignore
     Context,
@@ -44,7 +44,9 @@ from app.deidentification.reid_map import (
 from app.deidentification.patterns import value_regex
 from app.deidentification.validation import validate_deidentified
 from app.storage.db import (
+    clear_blocked_file,
     delete_rows_for_file,
+    get_blocked_hash,
     get_file_hash,
     get_patient_metadata,
     get_pinecone_ids_for_file,
@@ -52,6 +54,7 @@ from app.storage.db import (
     insert_family_a_chunk,
     insert_treatment_goals,
     insert_treatment_session,
+    mark_file_blocked,
     mark_file_ingested,
     transaction,
     upsert_patient_metadata,
@@ -114,6 +117,10 @@ _DOB_INVALID_MSG = "תאריך הלידה '{raw}' אינו תאריך לידה �
 _DOB_CONFLICT_MSG = (
     "תאריך הלידה בקובץ ({new}) שונה מזה שבמסמך אחר של המטופל ({stored}) — "
     "נשמר {stored}, כדאי לבדוק"
+)
+_BLOCKED_BEFORE_MSG = (
+    "נחסם בטעינה קודמת על ידי סינון NetFree, ולכן לא נשלח שוב. "
+    'אחרי ש-NetFree יפתחו את החסימה, לחצי על "נסי שוב"'
 )
 _STORE_FAILED_MSG = "שמירת הנתונים נכשלה — הנתונים הקודמים נשמרו. נסי לטעון שוב"
 
@@ -210,6 +217,7 @@ class IngestionWorkflow(Workflow):
         db_path: str,
         pinecone_index,
         dry_run: bool = False,
+        retry_blocked: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -219,6 +227,7 @@ class IngestionWorkflow(Workflow):
         self._pinecone_index = pinecone_index
         # Dry run: stop after de-id + Pass 2 (route_step). No DB, Cohere or Pinecone access.
         self._dry_run = dry_run
+        self._retry_blocked = retry_blocked
 
     # ------------------------------------------------------------------
     # Step 1: Parse
@@ -260,6 +269,12 @@ class IngestionWorkflow(Workflow):
         if not self._dry_run and get_file_hash(self._db_path, file_path) == file_hash:
             logger.info("parse_step: skipping unchanged file: %s", file_path)
             return StopEvent(result=IngestResult("skipped"))
+
+        if not self._dry_run and get_blocked_hash(self._db_path, file_path) == file_hash:
+            if not self._retry_blocked:
+                logger.info("parse_step: skipping file blocked by NetFree before: %s", file_path)
+                return StopEvent(result=IngestResult("error", _BLOCKED_BEFORE_MSG, can_retry=True))
+            clear_blocked_file(self._db_path, file_path)
 
         try:
             if template_type == "treatment_plan":
@@ -598,7 +613,9 @@ class IngestionWorkflow(Workflow):
             if not is_netfree_block(exc):
                 raise
             logger.error("embed_step: Cohere blocked by NetFree for %s: %s", data["file_path"], exc)
-            return StopEvent(result=IngestResult("error", netfree_message("cohere", RETRY_LOAD)))
+            mark_file_blocked(self._db_path, data["file_path"], data["file_hash"])
+            return StopEvent(result=IngestResult(
+                "error", netfree_message("cohere", RETRY_LOAD), can_retry=True))
 
         return EmbeddedEvent(
             parsed_data=data,
@@ -716,6 +733,20 @@ def _failed_step(exc: BaseException) -> str:
     return names[-1] if names else "unknown"
 
 
+def _docx_files(patients_roots: list) -> "list[str]":
+    """Every .docx in every patient folder, without Word temp/lock files (~)."""
+    files = []
+    for patients_root in patients_roots:
+        for patient_folder in os.listdir(patients_root):
+            patient_path = os.path.join(patients_root, patient_folder)
+            if os.path.isdir(patient_path):
+                files += [
+                    os.path.join(patient_path, name) for name in os.listdir(patient_path)
+                    if name.endswith(".docx") and not name.startswith("~")
+                ]
+    return files
+
+
 async def run_ingestion(
     patients_roots: list,
     config,
@@ -723,6 +754,8 @@ async def run_ingestion(
     db_path: str,
     pinecone_index,
     dry_run: bool = False,
+    retry_blocked: bool = False,
+    on_progress: Optional[Callable[[int, int, str], None]] = None,
 ) -> list:
     """Walk every patients root directory and ingest every .docx file found.
 
@@ -746,6 +779,10 @@ async def run_ingestion(
     dry_run:
         Stop after de-identification + Pass 2; nothing is stored or sent to
         Cohere / Pinecone, and the file hash is not checked (scripts/diagnose_ingestion.py).
+    retry_blocked:
+        Also load files that NetFree blocked before and that have not changed since.
+    on_progress:
+        Called before each file with (file number from 1, number of files, file name).
 
     Returns
     -------
@@ -773,36 +810,27 @@ async def run_ingestion(
         db_path=db_path,
         pinecone_index=pinecone_index,
         dry_run=dry_run,
+        retry_blocked=retry_blocked,
         timeout=300,
     )
 
     results: list = []
 
-    for patients_root in patients_roots:
-        for patient_folder in os.listdir(patients_root):
-            patient_path = os.path.join(patients_root, patient_folder)
-            if not os.path.isdir(patient_path):
-                continue
-
-            for filename in os.listdir(patient_path):
-                if not filename.endswith(".docx"):
-                    continue
-                # Skip Word temp/lock files
-                if filename.startswith("~$") or filename.startswith("~"):
-                    continue
-
-                file_path = os.path.join(patient_path, filename)
-                try:
-                    result = await workflow.run(file_path=file_path)
-                    logger.info("run_ingestion: %s → %s", file_path, result)
-                except Exception as exc:
-                    step_name = _failed_step(exc)
-                    logger.exception(
-                        "run_ingestion: unhandled error in %s for %s", step_name, file_path
-                    )
-                    result = IngestResult(
-                        "error", f"שגיאה לא צפויה (שלב: {step_name}) — הפרטים נרשמו ביומן"
-                    )
-                results.append((file_path, result))
+    files = _docx_files(patients_roots)
+    for number, file_path in enumerate(files, start=1):
+        if on_progress:
+            on_progress(number, len(files), os.path.basename(file_path))
+        try:
+            result = await workflow.run(file_path=file_path)
+            logger.info("run_ingestion: %s → %s", file_path, result)
+        except Exception as exc:
+            step_name = _failed_step(exc)
+            logger.exception(
+                "run_ingestion: unhandled error in %s for %s", step_name, file_path
+            )
+            result = IngestResult(
+                "error", f"שגיאה לא צפויה (שלב: {step_name}) — הפרטים נרשמו ביומן"
+            )
+        results.append((file_path, result))
 
     return results

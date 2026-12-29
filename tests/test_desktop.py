@@ -41,6 +41,21 @@ def test_missing_env_file_is_a_startup_error(tmp_path):
     assert str(exc.value) == desktop.MSG_ENV_FILE_MISSING
 
 
+@pytest.mark.parametrize("area,size", [
+    ((0, 0, 1920, 1040), (1100, 760)),  # large screen: the usual size
+    ((0, 0, 1536, 816), (1100, 734)),   # 1920x1080 at 125% display scaling
+    ((0, 0, 1093, 574), (983, 516)),    # 1366x768 at 125%
+    ((60, 0, 1860, 1080), (1100, 760)),  # taskbar on the left
+])
+def test_window_is_centred_inside_the_free_area(area, size):
+    place = desktop.window_placement(area)
+    left, top, width, height = area
+    assert (place["width"], place["height"]) == size
+    assert abs((place["x"] - left) * 2 + size[0] - width) <= 1
+    assert abs((place["y"] - top) * 2 + size[1] - height) <= 1
+    assert place["min_size"][0] <= size[0] and place["min_size"][1] <= size[1]
+
+
 def test_port_in_use_detects_listener():
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))

@@ -5,7 +5,8 @@
 ![Claude](https://img.shields.io/badge/LLM-Claude%20Haiku%204.5-D97757?logo=anthropic&logoColor=white)
 ![Cohere](https://img.shields.io/badge/Embeddings-Cohere-39594D)
 ![Pinecone](https://img.shields.io/badge/Vector%20DB-Pinecone-000000?logo=pinecone&logoColor=white)
-![Gradio](https://img.shields.io/badge/UI-Gradio-F97316?logo=gradio&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/UI-React-0F6276?logo=react&logoColor=white)
 
 A retrieval-augmented generation system for a speech-language pathology clinic. The system allows the clinician to ask natural-language questions in Hebrew about patient records and receive grounded answers drawn directly from the patient files.
 
@@ -112,10 +113,23 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
 3. **Roll back** by hand: `update.bat /rollback` restores the code from the last backup (not
    `data/` — its pre-update copy stays in the backup folder).
 
-**Developers:** `start.bat` still runs the app with a console; open `http://localhost:7860`.
+**Developers:** `start.bat` still runs the app with a console; open the address it prints. The part after
+`#` is the access token: it is new on every start, and the API refuses requests without it.
 
-- Tab 1 (Q&A): select a patient, type a question in Hebrew, click Submit.
-- Tab 2 (Generate summary): select a patient and a session date, click Generate to create a clinic visit summary `.docx` in the patient folder.
+### User interface
+
+`app/api/` is a FastAPI layer over the engine; `frontend/` is the React source. The built UI is
+committed in `app/ui/web`, because client machines have no Node. After changing `frontend/`:
+
+```
+cd frontend
+npm ci
+npm run dev      # live reload on http://localhost:5173, needs the app running; add the same #token
+npm test
+npm run build    # writes app/ui/web - commit it together with the source
+```
+
+Screens: questions and answers, loading files, and the patient's files.
 
 ## Directory structure
 
@@ -128,7 +142,9 @@ The client has no Git, so the app ships as a ZIP built from the merged code plus
 │   ├── query/              # LLM extraction, intent routing, retrieval
 │   ├── generation/         # Q&A workflow and generate-summary workflow
 │   ├── prompts/            # All prompt templates (centralized)
-│   └── ui/                 # Gradio interface
+│   ├── api/                # FastAPI layer served to the React UI
+│   └── ui/                 # Built React UI (web/), file listing
+├── frontend/               # React source (not shipped to the client)
 ├── evaluation/             # LLM-as-judge evaluation runner
 ├── tests/                  # Unit and E2E tests (synthetic data only)
 ├── automation_tests/       # Automatic privacy check: synthetic patients, run and search what is sent

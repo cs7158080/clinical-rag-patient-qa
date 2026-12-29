@@ -16,11 +16,13 @@ Started by the desktop shortcut (created by setup.bat):
 import ctypes
 import logging
 import os
+import secrets
 import socket
 import sys
 import time
 import traceback
 import urllib.request
+from ctypes import wintypes
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOOT_LOG = os.path.join(ROOT_DIR, "logs", "desktop.log")
@@ -31,9 +33,13 @@ WINDOW_TITLE = "מערכת שאלות ותשובות — תיקי מטופלים
 MUTEX_NAME = "Local\\ClinicalRAG.Desktop"
 APP_USER_MODEL_ID = "ClinicalRAG.Desktop"
 STARTUP_TIMEOUT_S = 60
+WINDOW_SIZE = (1100, 760)
+WINDOW_MIN_SIZE = (800, 600)
+WINDOW_MAX_SCREEN_SHARE = 0.9
 
 ERROR_ALREADY_EXISTS = 183
 SW_RESTORE = 9
+SPI_GETWORKAREA = 48
 MB_ICONERROR = 0x10
 MB_ICONWARNING = 0x30
 MB_ICONINFORMATION = 0x40
@@ -84,14 +90,14 @@ LOADING_HTML = """<!doctype html><html dir="rtl" lang="he"><head><meta charset="
 <style>
 body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;
   justify-content:center;gap:28px;font-family:'Segoe UI',Arial,sans-serif;
-  background:#F8F9FA;color:#2D3748}
+  background:#0D4A5A;color:#FFFFFF}
 h1{margin:0;font-size:28px;font-weight:700}
-.spinner{width:44px;height:44px;border:4px solid #E2E8F0;border-top-color:#5B9BB5;
+.spinner{width:44px;height:44px;border:4px solid #1B6072;border-top-color:#F0B04F;
   border-radius:50%;animation:spin 0.9s linear infinite}
-p{margin:0;font-size:18px;color:#718096}
+p{margin:0;font-size:18px;color:#D8E8EB}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style></head><body>
-<h1>👤 מערכת שאלות ותשובות — תיקי מטופלים</h1>
+<h1>מערכת שאלות ותשובות — תיקי מטופלים</h1>
 <div class="spinner"></div>
 <p>המערכת נטענת, רק רגע…</p>
 </body></html>"""
@@ -153,6 +159,34 @@ def focus_existing_window() -> bool:
     return True
 
 
+def free_screen_area() -> tuple[int, int, int, int]:
+    """(left, top, width, height) of the main screen without the taskbar, in the units
+    pywebview uses (before Windows' display scaling)."""
+    user32 = ctypes.windll.user32
+    area = wintypes.RECT()
+    user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0)
+    scale = user32.GetDpiForSystem() / 96
+    edges = (area.left, area.top, area.right - area.left, area.bottom - area.top)
+    return tuple(int(edge / scale) for edge in edges)
+
+
+def window_placement(area: tuple[int, int, int, int]) -> dict:
+    """Centred, at the usual size, or smaller when the screen is small or its display is enlarged.
+
+    The position is explicit because pywebview's own centring has no effect on Windows.
+    """
+    left, top, free_width, free_height = area
+    width = min(WINDOW_SIZE[0], int(free_width * WINDOW_MAX_SCREEN_SHARE))
+    height = min(WINDOW_SIZE[1], int(free_height * WINDOW_MAX_SCREEN_SHARE))
+    return dict(
+        x=left + (free_width - width) // 2,
+        y=top + (free_height - height) // 2,
+        width=width,
+        height=height,
+        min_size=(min(width, WINDOW_MIN_SIZE[0]), min(height, WINDOW_MIN_SIZE[1])),
+    )
+
+
 def port_in_use(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         return s.connect_ex((host, port)) == 0
@@ -196,6 +230,21 @@ def startup_warnings(config, pinecone_ok: bool) -> list[str]:
     return warnings
 
 
+def keep_window_on_app(window, app_url: str) -> None:
+    """Refuse to open any other address in the window, e.g. a link dropped on it."""
+    from System import Action
+
+    def on_navigation(_sender, args):
+        if not str(args.Uri).startswith(app_url):
+            args.Cancel = True
+            logger.warning("Blocked navigation away from the app")
+
+    def attach():
+        window.native.webview.NavigationStarting += on_navigation
+
+    window.native.Invoke(Action(attach))  # WebView2 may only be touched on the UI thread
+
+
 def _log_failure() -> None:
     traceback.print_exc()  # logs/desktop.log under pythonw (works before logging is set up)
     logger.exception("Desktop startup failed")
@@ -207,20 +256,24 @@ def boot(window, state: dict) -> None:
         config = load_config()
         from app.logging_setup import setup_logging
         setup_logging(config)
-        from app.main import SERVER_HOST, SERVER_PORT, create_app, launch_kwargs
+        from app.main import SERVER_HOST, SERVER_PORT, create_app
 
         # We hold the single-instance mutex, so a busy port means another program.
         if port_in_use(SERVER_HOST, SERVER_PORT):
             raise StartupError(MSG_PORT_BUSY.format(port=SERVER_PORT))
 
-        app, pinecone_ok = create_app(config)
+        token = secrets.token_urlsafe(32)
+        app, pinecone_ok = create_app(config, token)
         state["app"] = app
-        app.launch(**launch_kwargs(config), prevent_thread_lock=True, inbrowser=False, quiet=True)
+        app.launch(SERVER_HOST, SERVER_PORT, background=True)
 
         url = f"http://{SERVER_HOST}:{SERVER_PORT}/"
         if not wait_until_up(url):
             raise StartupError(MSG_SERVER_TIMEOUT.format(seconds=STARTUP_TIMEOUT_S))
-        window.load_url(url)
+        keep_window_on_app(window, url)
+        # After "#", so the browser never sends it to the server. Not pywebview's own token:
+        # pywebview gives that one to every page shown in the window.
+        window.load_url(f"{url}#{token}")
         logger.info("Desktop window loaded %s", url)
 
         for warning in startup_warnings(config, pinecone_ok):
@@ -250,7 +303,7 @@ def run() -> int:
     try:
         import webview
         window = webview.create_window(
-            WINDOW_TITLE, html=LOADING_HTML, width=1280, height=860, min_size=(800, 600)
+            WINDOW_TITLE, html=LOADING_HTML, **window_placement(free_screen_area())
         )
         webview.start(boot, (window, state), icon=ICON_PATH)  # blocks until the window closes
         return 0
@@ -261,12 +314,12 @@ def run() -> int:
     finally:
         if "app" in state:
             state["app"].close()
-            logger.info("Gradio server stopped")
+            logger.info("Server stopped")
 
 
 if __name__ == "__main__":
     exit_code = run()
     logging.shutdown()
-    # Hard exit: lingering non-daemon threads (Pinecone, gradio) must not keep a
+    # Hard exit: lingering non-daemon threads (Pinecone) must not keep a
     # hidden pythonw process alive — it would hold the mutex and block the next launch.
     os._exit(exit_code)

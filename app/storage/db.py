@@ -73,6 +73,11 @@ CREATE TABLE IF NOT EXISTS ingested_files (
     ingested_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS netfree_blocked_files (
+    file_path   TEXT PRIMARY KEY,
+    file_hash   TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS patient_metadata (
     patient_id  TEXT NOT NULL,
     field_name  TEXT NOT NULL,
@@ -118,7 +123,7 @@ def _connection(
 # ---------------------------------------------------------------------------
 
 def init_db(db_path: str) -> None:
-    """Create all 6 tables if they do not already exist."""
+    """Create all 7 tables if they do not already exist."""
     with sqlite3.connect(db_path) as conn:
         conn.executescript(_DDL)
         conn.commit()
@@ -153,10 +158,34 @@ def mark_file_ingested(
                 """,
                 (file_path, file_hash, ingested_at),
             )
+            conn.execute("DELETE FROM netfree_blocked_files WHERE file_path = ?", (file_path,))
         logger.info("Marked file as ingested: %s", file_path)
     except (sqlite3.IntegrityError, sqlite3.OperationalError) as exc:
         logger.error("Failed to mark file ingested [%s]: %s", file_path, exc)
         raise
+
+
+def get_blocked_hash(db_path: str, file_path: str) -> Optional[str]:
+    """Hash of the version of *file_path* that NetFree blocked, or None."""
+    with _connection(db_path, None) as conn:
+        row = conn.execute(
+            "SELECT file_hash FROM netfree_blocked_files WHERE file_path = ?", (file_path,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def mark_file_blocked(db_path: str, file_path: str, file_hash: str) -> None:
+    """Record that NetFree blocked this version of *file_path*."""
+    with transaction(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netfree_blocked_files (file_path, file_hash) VALUES (?, ?)",
+            (file_path, file_hash),
+        )
+
+
+def clear_blocked_file(db_path: str, file_path: str) -> None:
+    with transaction(db_path) as conn:
+        conn.execute("DELETE FROM netfree_blocked_files WHERE file_path = ?", (file_path,))
 
 
 # ---------------------------------------------------------------------------

@@ -99,12 +99,16 @@ def ingest(tmp_path, db_path, monkeypatch):
     config = SimpleNamespace(models_dir="", run_mode="test", data_dir=str(tmp_path),
                              cohere_api_key="", cohere=SimpleNamespace(model=""))
 
-    def run(error: Exception):
+    def run(error: Exception | None, calls: list | None = None, **options):
         def boom(text, key, model):
-            raise error
+            if calls is not None:
+                calls.append(text)
+            if error:
+                raise error
+            return [0.0]
         monkeypatch.setattr(pipeline, "get_cohere_embedding", boom)
         [(_, result)] = asyncio.run(pipeline.run_ingestion(
-            [str(tmp_path / "patients")], config, {}, db_path, None))
+            [str(tmp_path / "patients")], config, {}, db_path, None, **options))
         return result, upserted
 
     return run
@@ -115,6 +119,35 @@ def test_embed_netfree_block_gives_hebrew_message(ingest):
     assert result.status == "error"
     assert result.message == netfree_message("cohere", RETRY_LOAD)
     assert upserted == []                                   # nothing stored
+
+
+_BLOCK = CohereApiError(status_code=418, body=_BLOCK_PAGE)
+
+
+def test_blocked_file_is_not_sent_again_until_retried(ingest):
+    first, _ = ingest(_BLOCK)
+    calls = []
+    second, _ = ingest(None, calls)
+    assert first.can_retry and second.can_retry
+    assert second.status == "error" and "נחסם בטעינה קודמת" in second.message
+    assert calls == []
+    retried, upserted = ingest(None, calls, retry_blocked=True)
+    assert retried.status == "ok" and calls and upserted
+    assert ingest(None)[0].status == "skipped"
+
+
+def test_changed_blocked_file_is_loaded(ingest, tmp_path):
+    ingest(_BLOCK)
+    write_docx(tmp_path / "patients" / _PATIENT / f"תוכנית טיפול {_PATIENT}.docx",
+               ['בס"ד', f"שם: {_PATIENT}", "01/03/2026", "מפגש אחר 01/03/2026."])
+    assert ingest(None)[0].status == "ok"
+
+
+def test_retry_that_fails_for_another_reason_is_tried_on_the_next_load(ingest):
+    ingest(_BLOCK)
+    failed, _ = ingest(CohereApiError(status_code=500, body="server error"), retry_blocked=True)
+    assert failed.status == "error" and not failed.can_retry
+    assert ingest(None)[0].status == "ok"
 
 
 def test_embed_other_error_keeps_generic_path(ingest):

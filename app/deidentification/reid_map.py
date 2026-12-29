@@ -10,11 +10,16 @@ import logging
 import os
 import re
 import secrets
+import threading
 
 logger = logging.getLogger(__name__)
 
 # Token prefixes used throughout the system
 TOKEN_PREFIXES = ["PERSON_", "ID_", "INST_", "PHONE_", "EMAIL_"]
+
+
+# Windows refuses to replace a file that is open: a question may read the map while a load saves it.
+_file_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -26,9 +31,10 @@ def load(path: str) -> dict:
 
     Returns an empty dict if the file does not exist.
     """
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+    with _file_lock:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
     return {}
 
 
@@ -44,9 +50,10 @@ def save(path: str, reid_map: dict) -> None:
     if parent:
         os.makedirs(parent, exist_ok=True)
     tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(reid_map, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, path)
+    with _file_lock:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(reid_map, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
 
 
 # ---------------------------------------------------------------------------
