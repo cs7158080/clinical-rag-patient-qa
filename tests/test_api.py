@@ -1,6 +1,7 @@
 """HTTP API behind the React UI: replies, messages and localhost guards."""
 import asyncio
 import os
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -108,11 +109,11 @@ def test_question_error_messages(client, monkeypatch, error, expected):
 
 
 def test_completed_load_reports_and_writes_marker(client, ctx, monkeypatch):
-    async def fake_run(*args):
+    async def fake_run(*args, **kwargs):
         return [("c:/x/a.docx", IngestResult("blocked", "חסום")), ("b.docx", IngestResult("ok", warnings=["w"]))]
 
     monkeypatch.setattr(actions, "run_ingestion", fake_run)
-    assert client.get("/api/load").json() == {"at": None}
+    assert client.get("/api/load").json() == {"at": None, "progress": None}
     reply = client.post("/api/load").json()
     assert reply["ok"] and reply["summary"].startswith("סיום טעינה — 1 נטענו")
     assert [(i["name"], i["status"], i["warnings"]) for i in reply["items"]] == [
@@ -123,7 +124,7 @@ def test_completed_load_reports_and_writes_marker(client, ctx, monkeypatch):
 
 
 def test_failed_load_writes_no_marker(client, ctx, monkeypatch):
-    async def fail(*args):
+    async def fail(*args, **kwargs):
         raise RuntimeError("NER model missing")
 
     monkeypatch.setattr(actions, "run_ingestion", fail)
@@ -134,16 +135,19 @@ def test_failed_load_writes_no_marker(client, ctx, monkeypatch):
 
 def test_second_load_is_refused_while_one_runs(ctx, monkeypatch):
     async def scenario():
-        release = asyncio.Event()
+        started, release = threading.Event(), threading.Event()
 
-        async def slow_run(*args):
-            await release.wait()
+        async def slow_run(*args, on_progress, **kwargs):
+            on_progress(12, 34, "אבחון.docx")
+            started.set()
+            release.wait(10)  # blocks like name detection does
             return []
 
         monkeypatch.setattr(actions, "run_ingestion", slow_run)
         monkeypatch.setattr(actions, "_load_lock", asyncio.Lock())
         first = asyncio.create_task(actions.load_files(ctx))
-        await asyncio.sleep(0)
+        assert await asyncio.to_thread(started.wait, 10)  # the event loop is still free
+        assert actions.load_progress() == {"current": 12, "total": 34, "name": "אבחון.docx"}
         second = await actions.load_files(ctx)
         os.mkdir(os.path.join(ctx.config.patients_roots[0], "new"))
         actions.list_patients(ctx)
@@ -153,6 +157,18 @@ def test_second_load_is_refused_while_one_runs(ctx, monkeypatch):
 
     first, second = asyncio.run(scenario())
     assert first["ok"] and second["summary"] == actions.MSG_LOAD_RUNNING
+    assert actions.load_progress() is None
+
+
+@pytest.mark.parametrize("body,expected", [(None, False), ({}, False), ({"retry_blocked": True}, True)])
+def test_blocked_files_are_retried_only_on_request(client, monkeypatch, body, expected):
+    async def fake_run(*args, retry_blocked, **kwargs):
+        assert retry_blocked is expected
+        return [("a.docx", IngestResult("error", "NetFree", can_retry=True))]
+
+    monkeypatch.setattr(actions, "run_ingestion", fake_run)
+    [item] = client.post("/api/load", json=body).json()["items"]
+    assert item["can_retry"] is True
 
 
 def test_no_new_ids_when_a_load_starts_while_the_map_is_busy(ctx, monkeypatch):

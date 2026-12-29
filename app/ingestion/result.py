@@ -14,6 +14,7 @@ class IngestResult:
     status: Status
     message: str = ""                                    # Hebrew; empty for ok / skipped
     warnings: list[str] = field(default_factory=list)    # Hebrew; one ⚠ line each in the report
+    can_retry: bool = False                              # blocked by NetFree: loaded again only on request
     counts: dict[str, int] = field(default_factory=dict) # dry run only: sections/domains/goals/sessions
     document_date: str = ""                              # dry run only, Family A: ISO date read
 

@@ -358,3 +358,18 @@ def test_token_masking_is_lossless_with_many_tokens():
     out = deidentify_text(text, "כהן יוסי", ["כהן יוסי"], reid_map, "x.docx")
     assert out.split()[:50] == tokens
     assert "03-1234567" not in out
+
+
+def test_map_can_be_read_while_it_is_saved(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.deidentification import reid_map
+
+    path = str(tmp_path / "reid_map.json")
+    data = {str(i): "x" for i in range(200)}
+    reid_map.save(path, data)
+    with ThreadPoolExecutor(4) as pool:
+        saves = [pool.submit(reid_map.save, path, data) for _ in range(100)]
+        loads = [pool.submit(reid_map.load, path) for _ in range(300)]
+        [s.result() for s in saves]
+        assert all(l.result() == data for l in loads)

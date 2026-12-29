@@ -63,6 +63,17 @@ class LoadItem(BaseModel):
     status: Literal["ok", "skipped", "ignored", "blocked", "error"]
     message: str
     warnings: list[str]
+    can_retry: bool
+
+
+class LoadRequest(BaseModel):
+    retry_blocked: bool = False
+
+
+class LoadProgress(BaseModel):
+    current: int
+    total: int
+    name: str
 
 
 class LoadReply(BaseModel):
@@ -72,8 +83,9 @@ class LoadReply(BaseModel):
     notice: str
 
 
-class LastLoad(BaseModel):
+class LoadState(BaseModel):
     at: Optional[str]
+    progress: Optional[LoadProgress]
 
 
 def create_api(ctx: ActionContext, token: str, web_dir: str = WEB_DIR) -> FastAPI:
@@ -123,12 +135,12 @@ def create_api(ctx: ActionContext, token: str, web_dir: str = WEB_DIR) -> FastAP
         return await actions.ask(ctx, body.patient_id, body.question)
 
     @api.get("/api/load")
-    def get_last_load() -> LastLoad:
-        return {"at": actions.last_load(ctx)}
+    def get_load_state() -> LoadState:
+        return {"at": actions.last_load(ctx), "progress": actions.load_progress()}
 
     @api.post("/api/load")
-    async def post_load() -> LoadReply:
-        return await actions.load_files(ctx)
+    async def post_load(body: LoadRequest = LoadRequest()) -> LoadReply:
+        return await actions.load_files(ctx, body.retry_blocked)
 
     api.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     return api

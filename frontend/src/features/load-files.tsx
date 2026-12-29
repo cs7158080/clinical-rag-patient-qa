@@ -4,6 +4,7 @@ import {
   CircleDashed,
   CircleX,
   FolderSync,
+  RotateCw,
   SkipForward,
   TriangleAlert,
   type LucideIcon,
@@ -12,7 +13,7 @@ import { useState } from "react"
 
 import { VoiceWave } from "@/components/voice-wave"
 import { Button } from "@/components/ui/button"
-import type { LoadItem, LoadReply, LoadStatus } from "@/lib/api"
+import type { LoadItem, LoadProgress, LoadReply, LoadStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type Filter = LoadStatus | "all" | "warnings"
@@ -70,14 +71,16 @@ const dateFormat = new Intl.DateTimeFormat("he-IL", {
 
 export function LoadFiles({
   loading,
+  progress,
   reply,
   lastLoad,
   onLoad,
 }: {
   loading: boolean
+  progress: LoadProgress | null
   reply: LoadReply | null
   lastLoad: string | null
-  onLoad: () => void
+  onLoad: (retryBlocked: boolean) => void
 }) {
   return (
     <div className="space-y-6">
@@ -96,7 +99,7 @@ export function LoadFiles({
           </p>
         </div>
         <Button
-          onClick={onLoad}
+          onClick={() => onLoad(false)}
           disabled={loading}
           className="h-11 gap-2 rounded-xl px-5 text-base"
         >
@@ -109,17 +112,27 @@ export function LoadFiles({
         {loading ? (
           <div className="flex items-center gap-4 px-5 py-4 text-lg text-muted-foreground">
             <VoiceWave active bars={9} className="h-8 text-primary" />
-            טוענת קבצים… הפעולה עשויה להימשך כמה דקות.
+            <div className="min-w-0">
+              <p>טוענת קבצים… הפעולה עשויה להימשך כמה דקות.</p>
+              {progress && (
+                <p aria-live="off" className="text-base wrap-anywhere">
+                  <span className="tabular-nums">
+                    קובץ {progress.current} מתוך {progress.total}
+                  </span>
+                  : <bdi className="font-semibold">{progress.name}</bdi>
+                </p>
+              )}
+            </div>
           </div>
         ) : (
-          reply && <Report reply={reply} />
+          reply && <Report reply={reply} onRetry={() => onLoad(true)} />
         )}
       </div>
     </div>
   )
 }
 
-function Report({ reply }: { reply: LoadReply }) {
+function Report({ reply, onRetry }: { reply: LoadReply; onRetry: () => void }) {
   const [filter, setFilter] = useState<Filter>("all")
   const withWarnings = reply.items.filter((item) => item.warnings.length)
   const filters: { id: Filter; label: string; count: number }[] = [
@@ -156,6 +169,22 @@ function Report({ reply }: { reply: LoadReply }) {
           <TriangleAlert aria-hidden="true" className="mt-1 size-4 shrink-0" />
           <span className="min-w-0 wrap-anywhere">{reply.notice}</span>
         </p>
+      )}
+      {reply.items.some((item) => item.can_retry) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Button
+            variant="outline"
+            onClick={onRetry}
+            className="h-10 gap-2 rounded-xl px-4 text-base"
+          >
+            <RotateCw aria-hidden="true" />
+            נסי שוב
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            טוען שוב גם קבצים ש-NetFree חסם. בטעינה רגילה מדלגים עליהם עד
+            שישתנו.
+          </p>
+        </div>
       )}
       {reply.items.length > 0 && (
         <>

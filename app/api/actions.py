@@ -43,6 +43,7 @@ class ActionContext:
 
 
 _load_lock = asyncio.Lock()
+_progress: dict | None = None  # the file being loaded now
 _map_lock = threading.Lock()  # one reader-writer of the re-id map at a time
 
 
@@ -116,6 +117,15 @@ async def ask(ctx: ActionContext, patient_id: str, question: str) -> dict:
     return {"ok": True, "answer": answer}
 
 
+def load_progress() -> dict | None:
+    return _progress
+
+
+def _set_progress(current: int, total: int, name: str) -> None:
+    global _progress
+    _progress = {"current": current, "total": total, "name": name}
+
+
 def last_load(ctx: ActionContext) -> str | None:
     """ISO time of the last completed load, or None."""
     try:
@@ -129,7 +139,9 @@ def _load_reply(ok: bool, summary: str, items: list | None = None, notice: str =
     return {"ok": ok, "summary": summary, "items": items or [], "notice": notice}
 
 
-async def load_files(ctx: ActionContext) -> dict:
+async def load_files(ctx: ActionContext, retry_blocked: bool = False) -> dict:
+    """*retry_blocked*: also load files that NetFree blocked in an earlier load."""
+    global _progress
     if _load_lock.locked():
         return _load_reply(False, MSG_LOAD_RUNNING)
     async with _load_lock:
@@ -141,10 +153,16 @@ async def load_files(ctx: ActionContext) -> dict:
         with _map_lock:
             reid_map = load_reid_map(ctx.reid_map_path)
         try:
-            results = await run_ingestion(existing, ctx.config, reid_map, ctx.db_path, ctx.pinecone_index)
+            # In a thread of its own: name detection would block every other request, progress included.
+            results = await asyncio.to_thread(lambda: asyncio.run(run_ingestion(
+                existing, ctx.config, reid_map, ctx.db_path, ctx.pinecone_index,
+                retry_blocked=retry_blocked, on_progress=_set_progress,
+            )))
         except Exception as e:
             logger.exception("Ingestion error")
             return _load_reply(False, f"שגיאה בטעינה: {e}")
+        finally:
+            _progress = None
 
         # A completed run counts as "loaded today" even with blocked files (F5-4).
         try:
@@ -156,7 +174,8 @@ async def load_files(ctx: ActionContext) -> dict:
         if not results:
             return _load_reply(True, MSG_NO_DOCX, notice=notice)
         items = [
-            {"name": os.path.basename(path), "status": r.status, "message": r.message, "warnings": r.warnings}
+            {"name": os.path.basename(path), "status": r.status, "message": r.message,
+             "warnings": r.warnings, "can_retry": r.can_retry}
             for path, r in results
         ]
         return _load_reply(True, format_report(results).split("\n", 1)[0], items, notice)

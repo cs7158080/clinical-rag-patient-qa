@@ -6,7 +6,9 @@ export type LoadItem = {
   status: LoadStatus
   message: string
   warnings: string[]
+  can_retry: boolean
 }
+export type LoadProgress = { current: number; total: number; name: string }
 export type LoadReply = {
   ok: boolean
   summary: string
@@ -66,6 +68,8 @@ export const api = {
       patient_id: patientId,
       question,
     }),
-  lastLoad: () => call<{ at: string | null }>("/load"),
-  load: () => call<LoadReply>("/load", {}),
+  loadState: () =>
+    call<{ at: string | null; progress: LoadProgress | null }>("/load"),
+  load: (retryBlocked: boolean) =>
+    call<LoadReply>("/load", { retry_blocked: retryBlocked }),
 }

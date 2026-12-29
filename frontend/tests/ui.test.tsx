@@ -14,7 +14,7 @@ const PATIENTS = [
   { id: "a", name: "אברהם לוי" },
   { id: "b", name: "רבקה כהן" },
 ]
-const NO_LOAD = { at: null }
+const NO_LOAD = { at: null, progress: null }
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status }))
@@ -136,4 +136,38 @@ test("a server error is not reported as a closed system", async () => {
   render(<App />)
   const alert = await screen.findByText(/נרשמו ביומן/)
   expect(alert.textContent).not.toContain("פתחי מחדש")
+})
+
+test("a load shows the current file, and a blocked file can be retried", async () => {
+  const item = {
+    name: "תוכנית טיפול.docx",
+    status: "error",
+    message: "נחסם בטעינה קודמת",
+    warnings: [],
+    can_retry: true,
+  }
+  const report = { ok: true, summary: "סיום טעינה", items: [item], notice: "" }
+  let finish: (response: Response) => void = () => {}
+  const fetchMock = serve({
+    "GET /api/load": () =>
+      json({
+        at: null,
+        progress: { current: 12, total: 34, name: "אבחון.docx" },
+      }),
+    "POST /api/load": () => new Promise((resolve) => (finish = resolve)),
+  })
+  render(<App />)
+  await userEvent.click(screen.getByRole("tab", { name: "טעינת קבצים" }))
+  await userEvent.click(screen.getByRole("button", { name: "הפעל טעינה" }))
+  await screen.findByText("אבחון.docx", {}, { timeout: 3000 })
+  expect(screen.getByText("קובץ 12 מתוך 34")).toBeTruthy()
+
+  finish(await json(report))
+  await userEvent.click(await screen.findByRole("button", { name: "נסי שוב" }))
+  const bodies = fetchMock.mock.calls
+    .filter(([path, init]) => path === "/api/load" && init?.method === "POST")
+    .map(([, init]) => JSON.parse(init!.body as string))
+  expect(bodies).toEqual([{ retry_blocked: false }, { retry_blocked: true }])
+  finish(await json({ ...report, items: [] }))
+  await screen.findByText("סיום טעינה")
 })

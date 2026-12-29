@@ -11,7 +11,7 @@ SERVICES: dict[str, tuple[str, tuple[str, ...]]] = {
     "pinecone": ("Pinecone", ("*.pinecone.io",)),
 }
 
-RETRY_LOAD = "ואז להפעיל טעינה שוב"
+RETRY_LOAD = 'ואז ללחוץ על "נסי שוב" בדוח הטעינה'
 RETRY_QUESTION = "ואז לשאול שוב"
 
 

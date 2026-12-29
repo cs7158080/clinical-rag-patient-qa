@@ -7,7 +7,13 @@ import { LoadFiles } from "@/features/load-files"
 import { PatientFiles } from "@/features/patient-files"
 import { PatientPicker } from "@/features/patient-picker"
 import { Questions } from "@/features/questions"
-import { api, failureMessage, type LoadReply, type Patient } from "@/lib/api"
+import {
+  api,
+  failureMessage,
+  type LoadProgress,
+  type LoadReply,
+  type Patient,
+} from "@/lib/api"
 import { addEntry, answerEntry, type History } from "@/lib/history"
 
 const TABS = [
@@ -15,6 +21,8 @@ const TABS = [
   { id: "load", label: "טעינת קבצים", icon: FileUp },
   { id: "files", label: "קבצי מטופל", icon: FolderOpen },
 ]
+
+const PROGRESS_INTERVAL_MS = 1000
 
 export default function App() {
   const [tab, setTab] = useState("questions")
@@ -26,6 +34,7 @@ export default function App() {
   const [asking, setAsking] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadReply, setLoadReply] = useState<LoadReply | null>(null)
+  const [progress, setProgress] = useState<LoadProgress | null>(null)
   const [lastLoad, setLastLoad] = useState<string | null>(null)
   const nextEntryId = useRef(1)
 
@@ -44,7 +53,7 @@ export default function App() {
   }, [])
 
   const fetchLastLoad = useCallback(async () => {
-    const reply = await api.lastLoad().catch(() => null)
+    const reply = await api.loadState().catch(() => null)
     if (reply) setLastLoad(reply.at)
   }, [])
 
@@ -81,15 +90,21 @@ export default function App() {
     setAsking(false)
   }
 
-  async function load() {
+  async function load(retryBlocked: boolean) {
     setLoading(true)
     setLoadReply(null)
-    const reply = await api.load().catch((error) => ({
+    setProgress(null)
+    const poll = setInterval(async () => {
+      const state = await api.loadState().catch(() => null)
+      if (state?.progress) setProgress(state.progress)
+    }, PROGRESS_INTERVAL_MS)
+    const reply = await api.load(retryBlocked).catch((error) => ({
       ok: false,
       summary: failureMessage(error),
       items: [],
       notice: "",
     }))
+    clearInterval(poll)
     setLoadReply(reply)
     setLoading(false)
     await Promise.all([fetchLastLoad(), fetchPatients()])
@@ -156,6 +171,7 @@ export default function App() {
         <Tabs.Content value="load" className="outline-none">
           <LoadFiles
             loading={loading}
+            progress={progress}
             reply={loadReply}
             lastLoad={lastLoad}
             onLoad={load}
