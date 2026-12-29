@@ -100,7 +100,8 @@ export function Questions({
           </Button>
         </div>
         <p id="question-help" className="mt-2 text-sm text-muted-foreground">
-          בינתיים המערכת מתייחסת לכל שאלה בפני עצמה ולא זוכרת שאלות קודמות. בעזרת ה׳ זה ישתנה בהמשך.
+          בינתיים המערכת מתייחסת לכל שאלה בפני עצמה ולא זוכרת שאלות קודמות.
+          בעזרת ה׳ זה ישתנה בהמשך.
         </p>
         <p role="alert" className="text-sm font-semibold text-destructive">
           {hint}
