@@ -22,6 +22,7 @@ import sys
 import time
 import traceback
 import urllib.request
+from ctypes import wintypes
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOOT_LOG = os.path.join(ROOT_DIR, "logs", "desktop.log")
@@ -32,9 +33,13 @@ WINDOW_TITLE = "מערכת שאלות ותשובות — תיקי מטופלים
 MUTEX_NAME = "Local\\ClinicalRAG.Desktop"
 APP_USER_MODEL_ID = "ClinicalRAG.Desktop"
 STARTUP_TIMEOUT_S = 60
+WINDOW_SIZE = (1100, 760)
+WINDOW_MIN_SIZE = (800, 600)
+WINDOW_MAX_SCREEN_SHARE = 0.9
 
 ERROR_ALREADY_EXISTS = 183
 SW_RESTORE = 9
+SPI_GETWORKAREA = 48
 MB_ICONERROR = 0x10
 MB_ICONWARNING = 0x30
 MB_ICONINFORMATION = 0x40
@@ -154,6 +159,34 @@ def focus_existing_window() -> bool:
     return True
 
 
+def free_screen_area() -> tuple[int, int, int, int]:
+    """(left, top, width, height) of the main screen without the taskbar, in the units
+    pywebview uses (before Windows' display scaling)."""
+    user32 = ctypes.windll.user32
+    area = wintypes.RECT()
+    user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0)
+    scale = user32.GetDpiForSystem() / 96
+    edges = (area.left, area.top, area.right - area.left, area.bottom - area.top)
+    return tuple(int(edge / scale) for edge in edges)
+
+
+def window_placement(area: tuple[int, int, int, int]) -> dict:
+    """Centred, at the usual size, or smaller when the screen is small or its display is enlarged.
+
+    The position is explicit because pywebview's own centring has no effect on Windows.
+    """
+    left, top, free_width, free_height = area
+    width = min(WINDOW_SIZE[0], int(free_width * WINDOW_MAX_SCREEN_SHARE))
+    height = min(WINDOW_SIZE[1], int(free_height * WINDOW_MAX_SCREEN_SHARE))
+    return dict(
+        x=left + (free_width - width) // 2,
+        y=top + (free_height - height) // 2,
+        width=width,
+        height=height,
+        min_size=(min(width, WINDOW_MIN_SIZE[0]), min(height, WINDOW_MIN_SIZE[1])),
+    )
+
+
 def port_in_use(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         return s.connect_ex((host, port)) == 0
@@ -270,7 +303,7 @@ def run() -> int:
     try:
         import webview
         window = webview.create_window(
-            WINDOW_TITLE, html=LOADING_HTML, width=1280, height=860, min_size=(800, 600)
+            WINDOW_TITLE, html=LOADING_HTML, **window_placement(free_screen_area())
         )
         webview.start(boot, (window, state), icon=ICON_PATH)  # blocks until the window closes
         return 0
