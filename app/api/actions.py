@@ -10,6 +10,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+from app.billing import credit_message, is_out_of_credit
 from app.config import AppConfig
 from app.deidentification.reid_map import (
     add_entity,
@@ -111,7 +112,12 @@ async def ask(ctx: ActionContext, patient_id: str, question: str) -> dict:
         )
     except Exception as e:
         logger.error("Query error: %s", e)
-        message = netfree_message(guess_service(e)) if is_netfree_block(e) else MSG_QUERY_ERROR
+        if is_netfree_block(e):
+            message = netfree_message(guess_service(e))
+        elif is_out_of_credit(e):
+            message = credit_message(guess_service(e))
+        else:
+            message = MSG_QUERY_ERROR
         return {"ok": False, "answer": message}
     logger.info("Answer generated successfully")
     return {"ok": True, "answer": answer}

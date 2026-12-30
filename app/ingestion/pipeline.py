@@ -65,6 +65,7 @@ from app.storage.models import (
     TreatmentGoalsChunk,
     TreatmentSessionChunk,
 )
+from app.billing import credit_message, is_out_of_credit
 from app.netfree import RETRY_LOAD, is_netfree_block, netfree_message
 from app.storage.pinecone_client import delete_vectors, get_cohere_embedding, upsert_vectors
 from app.ingestion.adapter_a import parse_family_a
@@ -610,6 +611,9 @@ class IngestionWorkflow(Workflow):
         except Exception as exc:
             # K7: NetFree filter block → W2 Hebrew message (the report line names the file).
             # Anything else keeps the generic "unexpected error" path in run_ingestion.
+            if is_out_of_credit(exc) and not is_netfree_block(exc):
+                logger.error("embed_step: Cohere account out of credit: %s", exc)
+                return StopEvent(result=IngestResult("error", credit_message("cohere")))
             if not is_netfree_block(exc):
                 raise
             logger.error("embed_step: Cohere blocked by NetFree for %s: %s", data["file_path"], exc)

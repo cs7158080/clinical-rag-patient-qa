@@ -102,6 +102,10 @@ export function Questions({
         <p id="question-help" className="mt-2 text-sm text-muted-foreground">
           בינתיים המערכת מתייחסת לכל שאלה בפני עצמה ולא זוכרת שאלות קודמות.
         </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          התשובות נכתבות על ידי בינה מלאכותית (AI), שעלולה לטעות. כדאי לבדוק
+          פרטים חשובים מול המסמכים.
+        </p>
         <p role="alert" className="text-sm font-semibold text-destructive">
           {hint}
         </p>
