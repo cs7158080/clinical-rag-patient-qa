@@ -1,6 +1,5 @@
 # LlamaIndex Generate Summary Workflow.
 from llama_index.core.workflow import Workflow, StartEvent, StopEvent, step, Context, Event
-from llama_index.llms.anthropic import Anthropic as LlamaAnthropic
 from typing import Union
 import os
 import io
@@ -95,12 +94,7 @@ class GenerateSummaryWorkflow(Workflow):
         self._config = config
         self._db_path = db_path
         self._reid_map_path = reid_map_path
-        self._llm = LlamaAnthropic(
-            model=config.anthropic.generation_model,
-            api_key=config.anthropic_api_key,
-            temperature=config.anthropic.temperature_generation,
-            max_tokens=config.anthropic.max_tokens_generation,
-        )
+        self._llm = make_generation_llm(config)
 
     @step
     async def fetch_sources_step(

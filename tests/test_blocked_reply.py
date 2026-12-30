@@ -101,7 +101,7 @@ def test_workflow_shows_blocked_message_when_extraction_is_blocked(monkeypatch):
 def test_generation_user_message_has_lead_in_and_reminder():
     wf, _ = _generate("[[ANSWER]]\nתשובה")
     system, user = wf._llm.achat.call_args.args[0]
-    assert system.content == prompts.QA_SYSTEM_BASE and "[[ANSWER]]" in system.content
+    assert system.content == prompts.QA_SYSTEM_RECORDS and "[[ANSWER]]" in system.content
     assert user.content.startswith(prompts.QA_USER_LEAD_IN)
     assert user.content.endswith(prompts.QA_USER_REMINDER)
 

@@ -92,8 +92,8 @@ def test_generation_sends_non_empty_system_message():
         params=QueryParams(_PID, "goals_progress"))
     asyncio.run(wf.generate_step(ctx, ev))
     system, user = wf._llm.achat.call_args.args[0]
-    assert system.role == "system" and system.content == prompts.QA_SYSTEM_BASE
-    assert user.role == "user" and user.content and not user.content.startswith(prompts.QA_SYSTEM_BASE)
+    assert system.role == "system" and system.content == prompts.QA_SYSTEM_RECORDS
+    assert user.role == "user" and user.content and not user.content.startswith(prompts.QA_SYSTEM_RECORDS)
 
 
 # ---------------------------------------------------------------------------

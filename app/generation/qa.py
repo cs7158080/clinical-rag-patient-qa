@@ -1,11 +1,12 @@
 # LlamaIndex Query Workflow.
 from llama_index.core.workflow import Workflow, StartEvent, StopEvent, step, Context, Event
 from llama_index.core.llms import ChatMessage
-from llama_index.llms.anthropic import Anthropic as LlamaAnthropic
 from typing import Union
 import asyncio
 import logging
 
+from app.generation.llm import make_generation_llm
+from app.generation.records import frame_records
 from app.query.extractor import ExtractionBlocked, extract_query_params
 from app.query.router import route
 from app.query.retrieval import hebrew_date, retrieve
@@ -17,7 +18,7 @@ from app.prompts.qa import (
     GOALS_PROGRESS_PROMPT, COMPARE_DOCUMENTS_PROMPT, QA_SYSTEM_BASE,
     NO_RESULTS_MESSAGE, ERROR_MESSAGE, CANT_UNDERSTAND_MESSAGE,
     REID_MAP_MISSING_WARNING, ANSWER_TRUNCATED_WARNING,
-    ANSWER_MARKER, QA_USER_LEAD_IN, QA_USER_REMINDER, BLOCKED_REPLY_MESSAGE,
+    QA_SYSTEM_RECORDS, ANSWER_MARKER, QA_USER_LEAD_IN, QA_USER_REMINDER, BLOCKED_REPLY_MESSAGE,
 )
 from app.billing import credit_message, is_out_of_credit
 from app.config import AppConfig
@@ -59,12 +60,7 @@ class QueryWorkflow(Workflow):
         self._db_path = db_path
         self._pinecone_index = pinecone_index
         self._reid_map_path = reid_map_path
-        self._llm = LlamaAnthropic(
-            model=config.anthropic.generation_model,
-            api_key=config.anthropic_api_key,
-            temperature=config.anthropic.temperature_generation,
-            max_tokens=config.anthropic.max_tokens_generation,
-        )
+        self._llm = make_generation_llm(config)
 
     @step
     async def extract_step(self, ctx: Context, ev: QueryStartEvent) -> Union[QueryParamsEvent, StopEvent]:
@@ -103,9 +99,21 @@ class QueryWorkflow(Workflow):
         params = ev.params
 
         try:
-            if result.source_table == 'treatment_sessions' and isinstance(result.chunks, dict):
-                before_text = '\n---\n'.join(result.chunks.get('before', []))
-                after_text = '\n---\n'.join(result.chunks.get('after', []))
+            chunks = result.chunks
+            # These two are about one or two whole documents, each with a single date.
+            framed = result.source_table not in ('document_sections', 'compare_documents')
+            if framed and isinstance(chunks, dict):
+                date_ref = hebrew_date(params.date_from or '')
+                chunks = {
+                    'before': frame_records(chunks.get('before', []), f"לפני {date_ref}"),
+                    'after': frame_records(chunks.get('after', []), f"אחרי {date_ref}"),
+                }
+            elif framed:
+                chunks = frame_records(chunks)
+
+            if result.source_table == 'treatment_sessions' and isinstance(chunks, dict):
+                before_text = '\n---\n'.join(chunks['before'])
+                after_text = '\n---\n'.join(chunks['after'])
                 prompt = COMPARE_PROGRESS_PROMPT.format(
                     date_ref=hebrew_date(params.date_from or ''),
                     context_before=before_text,
@@ -113,23 +121,23 @@ class QueryWorkflow(Workflow):
                     question=question,
                 )
             elif params.intent == 'goals_progress':
-                context = '\n---\n'.join(result.chunks)
+                context = '\n---\n'.join(chunks)
                 prompt = GOALS_PROGRESS_PROMPT.format(context=context, question=question)
             elif params.intent == 'compare_documents':
-                context = '\n---\n'.join(result.chunks)
+                context = '\n---\n'.join(chunks)
                 prompt = COMPARE_DOCUMENTS_PROMPT.format(context=context, question=question)
             elif params.intent == 'compare_progress':
                 # Dateless progress question — chunks is a chronological list
-                context = '\n---\n'.join(result.chunks)
+                context = '\n---\n'.join(chunks)
                 prompt = PROGRESS_TREND_PROMPT.format(context=context, question=question)
             elif params.intent == 'check_domain':
-                context = '\n---\n'.join(result.chunks)
+                context = '\n---\n'.join(chunks)
                 prompt = CHECK_DOMAIN_PROMPT.format(domain=params.topic or '', context=context, question=question)
             elif result.source_table == 'document_sections':
-                context = '\n---\n'.join(result.chunks)
+                context = '\n---\n'.join(chunks)
                 prompt = FAMILY_A_PROMPT.format(context=context, question=question)
             else:
-                context = '\n---\n'.join(result.chunks if isinstance(result.chunks, list) else [])
+                context = '\n---\n'.join(chunks if isinstance(chunks, list) else [])
                 prompt = (
                     SUMMARIZE_PROMPT.format(context=context, question=question)
                     if params.intent == 'summarize'
@@ -141,7 +149,7 @@ class QueryWorkflow(Workflow):
             user_content = "\n\n".join(
                 [QA_USER_LEAD_IN, prompt.removeprefix(QA_SYSTEM_BASE).strip(), QA_USER_REMINDER])
             response = await self._llm.achat([
-                ChatMessage(role="system", content=QA_SYSTEM_BASE),
+                ChatMessage(role="system", content=QA_SYSTEM_RECORDS if framed else QA_SYSTEM_BASE),
                 ChatMessage(role="user", content=user_content),
             ])
             raw_answer = (response.message.content or "").strip()

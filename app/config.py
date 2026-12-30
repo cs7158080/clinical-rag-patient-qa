@@ -32,6 +32,7 @@ class AnthropicConfig:
     temperature_extraction: float
     temperature_generation: float
     max_tokens_generation: int
+    effort_generation: str = "low"
 
 
 @dataclass
@@ -133,6 +134,7 @@ def get_config(config_path: str = "config.yaml", env_path: str = ".env") -> AppC
         max_tokens_generation=int(
             _require_key(anthropic_raw, "max_tokens_generation", "anthropic.max_tokens_generation")
         ),
+        effort_generation=str(anthropic_raw.get("effort_generation", "low")),
     )
 
     logging_cfg = LoggingConfig(
