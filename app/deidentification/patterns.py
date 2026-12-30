@@ -56,6 +56,10 @@ _NEVER_REPLACE_FIXED: "tuple[str, ...]" = (
     "אמא", "אבא", "סבא", "סבתא", "אחות", "אח",
     "ריור", "סטופינג", "לטרלי", "מורפו", "מובנות", "פומי", "שורוק", "סגול", "צירה",
     "לא",
+    # Ordinary words the NER model tagged as names in the test corpus.
+    "יפה", "מתוק", "חולה", "גריה", "גרייה", "מוצק", "דו", "בש",
+    'אוצ"מ', "א.א.ג", "א.א.ג.", "א.ג", 'ח"מ', 'קלת"ק', 'קופ"ח', 'ש"צ',
+    "נישט", "פון", "לס", "הער-זי-זיי",
 )
 
 
@@ -75,6 +79,11 @@ def never_replace_intervals(text: str) -> "list[tuple[int, int]]":
         m.span() for phrase in never_replace_phrases()
         for m in value_regex(phrase).finditer(text)
     ]
+
+
+def is_never_replaced(value: str) -> bool:
+    """True when *value* is exactly one never-replace phrase, with an optional prefix letter."""
+    return any(value_regex(p).fullmatch(value) for p in never_replace_phrases())
 
 
 def _inside(s: int, e: int, intervals: "list[tuple[int, int]]") -> bool:
