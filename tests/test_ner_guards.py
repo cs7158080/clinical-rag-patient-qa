@@ -9,7 +9,7 @@ guards are under test. All names are fictitious.
 import pytest
 
 from app.deidentification import deid, validation
-from app.deidentification.patterns import kept_entity_spans, never_replace_phrases
+from app.deidentification.patterns import is_never_replaced, kept_entity_spans, never_replace_phrases
 from app.ingestion.adapter_a import DOMAIN_HEADERS, DOMAIN_SYNONYMS
 
 
@@ -52,7 +52,7 @@ def test_never_replace_list_derived_from_code_constants():
     assert set(DOMAIN_HEADERS) <= phrases
     assert set(DOMAIN_SYNONYMS) <= phrases
     assert {"אמא", "אח", "ריור", "סגול", "צירה", "לא"} <= phrases
-    for excluded in ("צליל", "אורל", "וייס", "דבדבן", "לימון", "גרין"):
+    for excluded in ("אורל", "וייס", "דבדבן", "לימון", "גרין"):
         assert excluded not in phrases
 
 
@@ -63,6 +63,10 @@ def test_never_replace_list_derived_from_code_constants():
     ("מטרה: אוצר מילים", "אוצר מילים"),
     ("תנועות סגול וצירה", "סגול"),
     ("כתב לא.א.ג", "לא"),                        # N3
+    ("עובד יפה מאוד", "יפה"),
+    ("לתת גריה וגרייה על השפתיים", "וגרייה"),
+    ('הרחבת אוצ״מ בבית', "אוצ״מ"),
+    ("בדיקת א.א.ג. עדכנית", "א.א.ג."),
 ])
 def test_never_replace_phrase_is_skipped(text, value):
     assert _kept(text, value) == []
@@ -71,6 +75,18 @@ def test_never_replace_phrase_is_skipped(text, value):
 def test_never_replace_is_by_position_not_by_value():
     """Only the span inside a listed occurrence is skipped; a longer name is kept."""
     assert _kept("פגשתי את אמא רחל", "אמא רחל") == ["אמא רחל"]
+
+
+def test_full_name_with_a_listed_word_is_kept():
+    assert _kept("פגשתי את רבקי יפה", "רבקי יפה") == ["רבקי יפה"]
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("יפה", True), ("וגריה", True), ('אוצ"מ', True), ("א.א.ג.", True),
+    ("רבקי יפה", False), ("צליל", True), ("דבדבן", False), ("שרי", False), ("123456789", False),
+])
+def test_is_never_replaced(value, expected):
+    assert is_never_replaced(value) is expected
 
 
 def test_span_made_only_of_never_replace_words_is_skipped():

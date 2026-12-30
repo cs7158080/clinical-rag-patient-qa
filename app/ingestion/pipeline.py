@@ -41,7 +41,7 @@ from app.deidentification.reid_map import (
     save as save_reid_map,
     token_to_hash,
 )
-from app.deidentification.patterns import value_regex
+from app.deidentification.patterns import is_never_replaced, value_regex
 from app.deidentification.validation import validate_deidentified
 from app.storage.db import (
     clear_blocked_file,
@@ -315,8 +315,12 @@ class IngestionWorkflow(Workflow):
         header_name = ev.parsed_data.get("header", {}).get("name")
         variants = collect_name_variants(patient_folder_name, header_name)
 
-        # Other patients' name words are replaced only in their own files.
-        skip_values = _other_patient_name_words(file_path, patient_folder_name) - name_words(variants)
+        # Other patients' name words are replaced only in their own files;
+        # never-replace words saved in the map by earlier ingestions are ignored.
+        skip_values = (
+            _other_patient_name_words(file_path, patient_folder_name)
+            | {v for v in self._reid_map.values() if v and is_never_replaced(v)}
+        ) - name_words(variants)
 
         # Ensure the patient entity exists in the re-id map; the patient_id
         # IS the key of the patient's PERSON entry (identity by construction).

@@ -122,6 +122,24 @@ def test_other_patient_name_word_not_swept(tmp_path, monkeypatch):
     assert "שרי" not in text          # staff names stay global (23b-3)
 
 
+def test_listed_word_saved_in_map_is_not_swept(tmp_path, monkeypatch):
+    """A listed word that an earlier ingestion saved as a name stays in the text."""
+    reid_map: dict = {}
+    add_entity(reid_map, "PERSON", "יפה")
+    add_entity(reid_map, "PERSON", "שרי")
+    result, text = _run_dry(tmp_path, monkeypatch, reid_map,
+                            ["שם: ישראל ישראלי"], "עובד יפה, שרי הסכימה")
+    assert result.status == "ok", result.message
+    assert "עובד יפה" in text
+    assert "שרי" not in text
+
+
+def test_listed_word_is_still_masked_as_the_patients_own_name(tmp_path, monkeypatch):
+    result, text = _run_dry(tmp_path, monkeypatch, {}, ["שם: ישראל יפה"], "יפה שיתפה פעולה")
+    assert result.status == "ok", result.message
+    assert "יפה" not in text.split()
+
+
 def test_ner_found_name_still_swept_in_own_file(tmp_path, monkeypatch):
     """N5 skips other patients' name words, but never a value NER found in this
     file: found in one field, it must be swept from every other field."""
