@@ -23,7 +23,9 @@ QA_SYSTEM_BASE = """You are a medical assistant for a speech-language clinician.
 Answer solely based on the information provided below. Do not infer beyond what is stated.
 If the information is insufficient — say so explicitly.
 Tokens such as PERSON_xxx and INST_xxx are names of people and organizations — use them naturally.
-Write dates in Hebrew (for example: "7 במרץ 2025").
+Write dates in Hebrew with the month name (for example: "7 במרץ 2025"), never as digits only.
+Each record starts with a label that states its date. When you quote or cite a record, give the
+date from that record's own label. Put text in quotation marks only if it is copied word for word.
 Format your response in Markdown, following these rules:
 - Group the answer by topic or clinical domain. Start each group with a bold heading on
   its own line (for example: **שפה רצפטיבית**), followed by a blank line.
@@ -108,7 +110,8 @@ Assess progress toward each goal, using ONLY the sessions of that goal's own per
 For each period, write a bold heading with the period dates, then a Markdown table with
 the columns: יעד | עדויות מהמפגשים | מצב.
 - יעד: the goal, shortened.
-- עדויות מהמפגשים: short evidence, each item with its session date.
+- עדויות מהמפגשים: short evidence, each item with the date from the label of the session it was
+  taken from. A statement that appears in one session is evidence for that date only.
 - מצב: exactly one of: הושג / בהתקדמות / ללא שינוי מתועד / אין תיעוד.
 Never give a status other than "אין תיעוד" without dated evidence from that period's sessions.
 If the question asks about specific goals or a specific domain, include only those goals."""
@@ -138,7 +141,9 @@ The following is the document content:
 
 Question: {question}
 
-Answer the question."""
+Answer the question. The document was already selected: words such as "הראשון" or "האחרון" in the
+question say which document, not which section.
+If the question asks in general what the document says, go over every section above."""
 
 
 # ---------------------------------------------------------------------------

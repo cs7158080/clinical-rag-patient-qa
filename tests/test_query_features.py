@@ -190,15 +190,15 @@ def test_goals_split_into_periods(db_path):
     result = retrieval._fetch_goals_progress(db_path, QueryParams(_PID, "goals_progress"))
     assert result.source_table == "treatment_goals"
     assert result.chunks == [
-        "[מטרת_על מתאריך 2026-01-01]\nשיפור השיח",
-        "=== תקופה 1: יעדים מתאריך 2026-01-10 עד היעדים הבאים (2026-03-01) ===",
-        "[יעדי טיפול מתאריך 2026-01-10]\nתחביר: משפט מורכב",
-        "[טיפול מתאריך 2026-01-05]\nמפגש 2026-01-05",     # before the first goals → period 1
-        "[טיפול מתאריך 2026-02-01]\nמפגש 2026-02-01",
-        "=== תקופה 2: יעדים מתאריך 2026-03-01 ועד היום ===",
-        "[יעדי טיפול מתאריך 2026-03-01]\nלקסיקון: שליפה",
-        "[טיפול מתאריך 2026-03-01]\nמפגש 2026-03-01",     # same day as new goals → new period
-        "[טיפול מתאריך 2026-04-01]\nמפגש 2026-04-01",
+        "[מטרת_על מתאריך 1 בינואר 2026]\nשיפור השיח",
+        "=== תקופה 1: יעדים מתאריך 10 בינואר 2026 עד היעדים הבאים (1 במרץ 2026) ===",
+        "[יעדי טיפול מתאריך 10 בינואר 2026]\nתחביר: משפט מורכב",
+        "[טיפול מתאריך 5 בינואר 2026]\nמפגש 2026-01-05",     # before the first goals → period 1
+        "[טיפול מתאריך 1 בפברואר 2026]\nמפגש 2026-02-01",
+        "=== תקופה 2: יעדים מתאריך 1 במרץ 2026 ועד היום ===",
+        "[יעדי טיפול מתאריך 1 במרץ 2026]\nלקסיקון: שליפה",
+        "[טיפול מתאריך 1 במרץ 2026]\nמפגש 2026-03-01",     # same day as new goals → new period
+        "[טיפול מתאריך 1 באפריל 2026]\nמפגש 2026-04-01",
     ]
 
 
@@ -206,9 +206,9 @@ def test_goals_date_range_keeps_only_periods_with_sessions(db_path):
     _seed_two_periods(db_path)
     result = retrieval._fetch_goals_progress(
         db_path, QueryParams(_PID, "goals_progress", date_from="2026-03-15"))
-    assert "=== תקופה 1: יעדים מתאריך 2026-03-01 ועד היום ===" in result.chunks
+    assert "=== תקופה 1: יעדים מתאריך 1 במרץ 2026 ועד היום ===" in result.chunks
     assert not any("2026-01-10" in c for c in result.chunks)
-    assert "[טיפול מתאריך 2026-03-01]\nמפגש 2026-03-01" not in result.chunks
+    assert "[טיפול מתאריך 1 במרץ 2026]\nמפגש 2026-03-01" not in result.chunks
 
 
 def test_goals_answer_uses_goals_prompt():
@@ -243,7 +243,7 @@ def test_compare_documents_same_date_not_supported(db_path):
     _section(db_path, "diagnosis", "2025-01-01", "סיכום_והמלצות", "א")
     _section(db_path, "clinic_visit_summary", "2025-01-01", "סיכום_והמלצות", "ב")
     result = retrieval._fetch_compare_documents(db_path, QueryParams(_PID, "compare_documents"))
-    assert result == prompts.SAME_DATE_DOCUMENTS_MESSAGE.format(date="2025-01-01")
+    assert result == prompts.SAME_DATE_DOCUMENTS_MESSAGE.format(date="1 בינואר 2025")
 
 
 def test_compare_documents_latest_of_each_earlier_first(db_path):
@@ -255,12 +255,12 @@ def test_compare_documents_latest_of_each_earlier_first(db_path):
     result = retrieval._fetch_compare_documents(db_path, QueryParams(_PID, "compare_documents"))
     assert result.source_table == "compare_documents"
     assert result.chunks == [
-        "=== מסמך 1: אבחון מתאריך 2025-01-01 ===",
-        "[אבחון — סיכום_והמלצות מתאריך 2025-01-01]\nאבחון חדש",
-        "[אבחון — תחביר מתאריך 2025-01-01]\nמשפטים קצרים",
-        "=== מסמך 2: סיכום טיפול מתאריך 2025-09-01 ===",
-        "[סיכום טיפול — סיכום_והמלצות מתאריך 2025-09-01]\nסיכום",
-        "[סיכום טיפול — תחביר מתאריך 2025-09-01]\nמשפטים מורכבים",
+        "=== מסמך 1: אבחון מתאריך 1 בינואר 2025 ===",
+        "[אבחון — סיכום_והמלצות מתאריך 1 בינואר 2025]\nאבחון חדש",
+        "[אבחון — תחביר מתאריך 1 בינואר 2025]\nמשפטים קצרים",
+        "=== מסמך 2: סיכום טיפול מתאריך 1 בספטמבר 2025 ===",
+        "[סיכום טיפול — סיכום_והמלצות מתאריך 1 בספטמבר 2025]\nסיכום",
+        "[סיכום טיפול — תחביר מתאריך 1 בספטמבר 2025]\nמשפטים מורכבים",
     ]
 
 
@@ -275,8 +275,8 @@ def test_compare_documents_respects_date_range(db_path):
     _two_diagnoses_two_summaries(db_path)
     result = retrieval._fetch_compare_documents(db_path, QueryParams(
         _PID, "compare_documents", date_from="2023-01-01", date_to="2023-12-31"))
-    assert result.chunks[0] == "=== מסמך 1: אבחון מתאריך 2023-01-01 ==="
-    assert result.chunks[2] == "=== מסמך 2: סיכום טיפול מתאריך 2023-06-01 ==="
+    assert result.chunks[0] == "=== מסמך 1: אבחון מתאריך 1 בינואר 2023 ==="
+    assert result.chunks[2] == "=== מסמך 2: סיכום טיפול מתאריך 1 ביוני 2023 ==="
 
 
 def test_compare_documents_first_uses_earliest_of_each(db_path):
@@ -299,8 +299,7 @@ def test_family_a_labels_carry_document_type(db_path):                       # F
     ranged = retrieval._fetch_family_a(db_path, QueryParams(
         _PID, "summarize", template_type="diagnosis", date_from="2025-01-01", date_to="2025-01-01"))
     expected = [
-        "[אבחון — סיכום_והמלצות מתאריך 2025-01-01]\nהמלצה",
-        "[אבחון — לקסיקון מתאריך 2025-01-01]\nשליפה איטית",
+        "=== אבחון מתאריך 1 בינואר 2025 ===\n\n[סיכום_והמלצות]\nהמלצה\n\n[לקסיקון]\nשליפה איטית",
     ]
     assert latest.chunks == expected and ranged.chunks == expected
 
@@ -322,28 +321,28 @@ def test_first_session(db_path):
     _seed_sessions(db_path)
     result = retrieval._fetch_treatment_sessions(
         db_path, QueryParams(_PID, "find_specific", session_limit=1, session_order="first"))
-    assert _dates(result) == ["2025-01-05"]
+    assert _dates(result) == ["5 בינואר 2025"]
 
 
 def test_first_two_sessions_inside_range(db_path):
     _seed_sessions(db_path)
     result = retrieval._fetch_treatment_sessions(db_path, QueryParams(
         _PID, "find_specific", date_from="2026-01-01", session_limit=2, session_order="first"))
-    assert _dates(result) == ["2026-01-05", "2026-02-05"]
+    assert _dates(result) == ["5 בינואר 2026", "5 בפברואר 2026"]
 
 
 def test_recent_count_respects_range(db_path):                             # F4-3
     _seed_sessions(db_path)
     result = retrieval._fetch_treatment_sessions(db_path, QueryParams(
         _PID, "summarize", date_from="2025-01-01", date_to="2025-12-31", session_limit=2))
-    assert _dates(result) == ["2025-02-05", "2025-03-05"]
+    assert _dates(result) == ["5 בפברואר 2025", "5 במרץ 2025"]
 
 
 def test_recent_is_still_the_default(db_path):
     _seed_sessions(db_path)
     result = retrieval._fetch_treatment_sessions(
         db_path, QueryParams(_PID, "summarize", session_limit=1))
-    assert _dates(result) == ["2026-02-05"]
+    assert _dates(result) == ["5 בפברואר 2026"]
 
 
 def test_first_diagnosis_is_the_earliest_document(db_path):               # F4-2
@@ -353,8 +352,8 @@ def test_first_diagnosis_is_the_earliest_document(db_path):               # F4-2
         _PID, "find_specific", template_type="diagnosis", session_limit=1, session_order="first"))
     latest = retrieval._fetch_family_a(db_path, QueryParams(
         _PID, "find_specific", template_type="diagnosis", session_limit=1))
-    assert first.chunks == ["[אבחון — סיכום_והמלצות מתאריך 2023-05-01]\nאבחון ראשון"]
-    assert latest.chunks == ["[אבחון — סיכום_והמלצות מתאריך 2025-05-01]\nאבחון חוזר"]
+    assert first.chunks == ["=== אבחון מתאריך 1 במאי 2023 ===\n\n[סיכום_והמלצות]\nאבחון ראשון"]
+    assert latest.chunks == ["=== אבחון מתאריך 1 במאי 2025 ===\n\n[סיכום_והמלצות]\nאבחון חוזר"]
 
 
 def test_pinecone_window_uses_first_dates(db_path, monkeypatch):
@@ -403,8 +402,8 @@ def test_check_domain_chunks_carry_document_type(db_path):                # F3-5
     result = retrieval._fetch_domain(
         db_path, QueryParams(_PID, "check_domain", topic="תחביר"), None, None)
     assert result.chunks == [
-        "[אבחון — תחביר מתאריך 2024-01-01]\nמשפטים קצרים",
-        "[סיכום טיפול — תחביר מתאריך 2025-01-01]\nמשפטים מורכבים",
+        "[אבחון — תחביר מתאריך 1 בינואר 2024]\nמשפטים קצרים",
+        "[סיכום טיפול — תחביר מתאריך 1 בינואר 2025]\nמשפטים מורכבים",
     ]
 
 
@@ -442,3 +441,16 @@ def test_extraction_prompt_requires_a_date_range_for_any_named_year():
     from app.prompts.extraction import EXTRACTION_SYSTEM
     assert "always sets date_from and date_to, for\nevery intent" in EXTRACTION_SYSTEM
     assert 'intent="compare_documents", template_type="diagnosis", date_from="2024-01-01"' in EXTRACTION_SYSTEM
+
+
+def test_hebrew_date():
+    """The LLM wrote session 2026-10-07 as 10.07.2026."""
+    assert retrieval.hebrew_date("2026-10-07") == "7 באוקטובר 2026"
+    assert retrieval.hebrew_date("2026-03-01") == "1 במרץ 2026"
+    assert retrieval.hebrew_date("") == "" and retrieval.hebrew_date(None) is None
+
+
+def test_answer_prompts_tie_quotes_to_their_record_and_cover_the_whole_document():
+    from app.prompts import qa
+    assert "date from that record's own label" in qa.QA_SYSTEM_BASE
+    assert "which document, not which section" in qa.FAMILY_A_PROMPT

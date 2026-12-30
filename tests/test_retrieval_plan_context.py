@@ -11,7 +11,7 @@ from app.storage.models import (
 )
 
 _PID = "p1"
-_HEADER = "[מטרת_על מתאריך 2026-03-01]\nשיפור השיח"
+_HEADER = "[מטרת_על מתאריך 1 במרץ 2026]\nשיפור השיח"
 
 
 def _seed(db_path, with_session=True):
@@ -52,7 +52,7 @@ def test_pinecone_answer_starts_with_plan_header(db_path, monkeypatch):   # 5-ו
     config = type("C", (), {"cohere_api_key": "", "cohere": type("M", (), {"model": ""})})
     result = retrieval._pinecone_retrieve(QueryParams(_PID, "find_specific", topic="שיח"),
                                           config, db_path, object())
-    assert result.chunks == [_HEADER, "[טיפול מתאריך 2026-03-05]\nמפגש 2026-03-05"]
+    assert result.chunks == [_HEADER, "[טיפול מתאריך 5 במרץ 2026]\nמפגש 2026-03-05"]
 
 
 def test_compare_puts_plan_header_first_in_before(db_path):            # 5-ו (2)
@@ -74,8 +74,8 @@ def test_goals_records_follow_the_plan_header(db_path):                 # 5-ז
         db_path, QueryParams(_PID, "compare_progress"))
     assert result.chunks[:3] == [
         _HEADER,
-        "[יעדי טיפול מתאריך 2026-03-02]\nלקסיקון: שליפה",
-        "[יעדי טיפול מתאריך 2026-03-10]\nתחביר: משפט מורכב",
+        "[יעדי טיפול מתאריך 2 במרץ 2026]\nלקסיקון: שליפה",
+        "[יעדי טיפול מתאריך 10 במרץ 2026]\nתחביר: משפט מורכב",
     ]
 
 
