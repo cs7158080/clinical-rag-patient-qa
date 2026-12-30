@@ -52,7 +52,7 @@ def test_never_replace_list_derived_from_code_constants():
     assert set(DOMAIN_HEADERS) <= phrases
     assert set(DOMAIN_SYNONYMS) <= phrases
     assert {"אמא", "אח", "ריור", "סגול", "צירה", "לא"} <= phrases
-    for excluded in ("צליל", "אורל", "וייס", "דבדבן", "לימון", "גרין"):
+    for excluded in ("אורל", "וייס", "דבדבן", "לימון", "גרין"):
         assert excluded not in phrases
 
 
@@ -83,7 +83,7 @@ def test_full_name_with_a_listed_word_is_kept():
 
 @pytest.mark.parametrize("value, expected", [
     ("יפה", True), ("וגריה", True), ('אוצ"מ', True), ("א.א.ג.", True),
-    ("רבקי יפה", False), ("צליל", False), ("שרי", False), ("123456789", False),
+    ("רבקי יפה", False), ("צליל", True), ("דבדבן", False), ("שרי", False), ("123456789", False),
 ])
 def test_is_never_replaced(value, expected):
     assert is_never_replaced(value) is expected
