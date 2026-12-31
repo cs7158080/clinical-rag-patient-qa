@@ -1,5 +1,6 @@
 """The answer model's client: which settings reach the API (no network calls)."""
 
+import importlib
 from types import SimpleNamespace
 
 import pytest
@@ -8,14 +9,17 @@ from app.config import get_config
 from app.generation.llm import make_generation_llm
 
 
-def _sent(model: str) -> dict:
-    config = SimpleNamespace(
+def _config(model: str) -> SimpleNamespace:
+    return SimpleNamespace(
         anthropic=SimpleNamespace(
             generation_model=model, temperature_generation=0.2,
             max_tokens_generation=10000, effort_generation="low"),
         anthropic_api_key="test-key",
     )
-    llm = make_generation_llm(config)
+
+
+def _sent(model: str) -> dict:
+    llm = make_generation_llm(_config(model))
     assert llm.metadata.context_window > 0      # raises for a model the library does not know
     return llm._get_all_kwargs()
 
@@ -40,3 +44,13 @@ def test_effort_is_optional_in_config(tmp_path, line, expected):
     path = tmp_path / "config.yaml"
     path.write_text(text.replace("anthropic:\n", "anthropic:\n" + line), encoding="utf-8")
     assert get_config(str(path)).anthropic.effort_generation == expected
+
+
+@pytest.mark.parametrize("workflow", ["qa.QueryWorkflow", "summary_generator.GenerateSummaryWorkflow"])
+def test_both_workflows_build_the_configured_model(workflow):
+    module, name = workflow.split(".")
+    cls = getattr(importlib.import_module(f"app.generation.{module}"), name)
+    args = {"db_path": "", "reid_map_path": ""}
+    if name == "QueryWorkflow":
+        args["pinecone_index"] = None
+    assert cls(_config("claude-sonnet-5-6"), **args)._llm.model == "claude-sonnet-5-6"

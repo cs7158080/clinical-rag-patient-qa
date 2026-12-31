@@ -20,6 +20,7 @@ from app.prompts.generation import (
 from app.prompts.qa import NO_SESSION_MESSAGE, ERROR_MESSAGE
 from app.ingestion.adapter_a import PARENT_DOMAINS
 from app.generation.docx_builder import build_summary_docx
+from app.generation.llm import make_generation_llm
 from app.config import AppConfig
 
 logger = logging.getLogger(__name__)
