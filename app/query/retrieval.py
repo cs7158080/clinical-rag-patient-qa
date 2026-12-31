@@ -189,6 +189,18 @@ def _plan_context_chunks(db_path: str, patient_id: str) -> list[str]:
     return _plan_header_chunks(db_path, patient_id) + goals
 
 
+def _goals_chunks_around(
+    db_path: str, patient_id: str, date_ref: str
+) -> tuple[list[str], list[str]]:
+    """Goals records as dated chunks: (set before *date_ref*, set on it or later)."""
+    before, after = [], []
+    for g in db.fetch_treatment_goals_in_range(db_path, patient_id, "0000-01-01", "9999-12-31"):
+        if g.goals_text_deidentified:
+            side = before if g.session_date < date_ref else after
+            side.append(_dated_chunk('יעדי טיפול', g.session_date, g.goals_text_deidentified))
+    return before, after
+
+
 def _plan_header_chunks(db_path: str, patient_id: str) -> list[str]:
     """Treatment-plan header fields (מטרת על, הערות, …) as dated chunks."""
     return [
@@ -343,13 +355,15 @@ def _fetch_compare(db_path: str, params: QueryParams) -> RetrievalResult | str:
     if not after:
         return NO_SESSIONS_AFTER
 
-    # Plan header fields + goals first in "before" — set at treatment start (T2 5-ו/5-ז)
-    before_texts = _plan_context_chunks(db_path, params.patient_id) + [
+    # Plan header fields first in "before" — set at treatment start (T2 5-ו/5-ז);
+    # goals go to the side of the date they were set on.
+    goals_before, goals_after = _goals_chunks_around(db_path, params.patient_id, params.date_from)
+    before_texts = _plan_header_chunks(db_path, params.patient_id) + goals_before + [
         _dated_chunk('טיפול', s.session_date, s.session_text_deidentified)
         for s in before
         if s.session_text_deidentified
     ]
-    after_texts = [
+    after_texts = goals_after + [
         _dated_chunk('טיפול', s.session_date, s.session_text_deidentified)
         for s in after
         if s.session_text_deidentified

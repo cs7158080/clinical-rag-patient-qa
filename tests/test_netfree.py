@@ -7,7 +7,7 @@ All API calls are stubbed; the exceptions are the real SDK types, built offline.
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anthropic
 import httpx
@@ -168,12 +168,12 @@ def test_generate_netfree_block_gives_hebrew_message():
         anthropic_api_key="test-key",
     )
     wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(side_effect=_anthropic_418())
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
         result=RetrievalResult(chunks=["chunk"], source_table="treatment_sessions", count=1),
         params=QueryParams(patient_id="p", intent="summarize"),
     )
-    assert asyncio.run(wf.generate_step(ctx, ev)).answer == netfree_message("anthropic")
+    with patch("app.generation.qa.ask_claude", AsyncMock(side_effect=_anthropic_418())):
+        answer = asyncio.run(wf.generate_step(ctx, ev)).answer
+    assert answer == netfree_message("anthropic")

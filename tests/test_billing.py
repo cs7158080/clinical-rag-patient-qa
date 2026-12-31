@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anthropic
 import httpx
@@ -61,15 +61,15 @@ def test_question_that_fails_while_writing_the_answer():
         anthropic_api_key="test-key",
     )
     wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(side_effect=NO_CREDIT)
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
         result=RetrievalResult(chunks=["chunk"], source_table="treatment_sessions", count=1),
         params=QueryParams(patient_id="p", intent="summarize"),
     )
-    assert asyncio.run(wf.generate_step(ctx, ev)).answer == credit_message("anthropic")
+    with patch("app.generation.qa.ask_claude", AsyncMock(side_effect=NO_CREDIT)):
+        answer = asyncio.run(wf.generate_step(ctx, ev)).answer
+    assert answer == credit_message("anthropic")
 
 
 def test_load_without_cohere_credit_is_tried_on_the_next_load(ingest):  # noqa: F811

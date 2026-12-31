@@ -21,9 +21,10 @@ cohere:
 
 anthropic:
   extraction_model: "claude-haiku-4-5-20251001"
-  generation_model: "claude-haiku-4-5-20251001"
+  generation_model: "claude-sonnet-5-6"
+  effort_generation: "low"  # Sonnet 5.6 only
   temperature_extraction: 0
-  temperature_generation: 0.2
+  temperature_generation: 0.2  # not sent to Sonnet 5.6
   max_tokens_generation: 10000
 
 logging:

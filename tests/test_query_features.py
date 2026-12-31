@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.generation import qa
+from app.generation.llm import Reply
 from app.generation.qa import QueryWorkflow, RetrievalResultEvent
 from app.prompts import qa as prompts
 from app.prompts.extraction import format_extraction_prompt
@@ -57,43 +58,41 @@ def _domain(db_path, d, name, text):
     ))
 
 
-def _workflow_with_stub_llm(answer="[[ANSWER]]\nתשובה"):
+def _workflow():
     config = SimpleNamespace(
         anthropic=SimpleNamespace(
             generation_model="m", temperature_generation=0.2, max_tokens_generation=100),
         anthropic_api_key="test-key",
     )
-    wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
-        message=SimpleNamespace(content=answer), raw={"stop_reason": "end_turn"}))
-    return wf
+    return QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
 
 
-def _prompt_sent(params, chunks, source_table):
-    wf = _workflow_with_stub_llm()
+@pytest.fixture
+def ask(monkeypatch):
+    stub = AsyncMock(return_value=Reply("[[ANSWER]]\nתשובה", "end_turn"))
+    monkeypatch.setattr(qa, "ask_claude", stub)
+    return stub
+
+
+def _messages_sent(ask, params, chunks, source_table):
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
         result=RetrievalResult(chunks=chunks, source_table=source_table, count=len(chunks)),
         params=params,
     )
-    asyncio.run(wf.generate_step(ctx, ev))
-    system, user = wf._llm.achat.call_args.args[0]
-    return system.content + "\n" + user.content
+    asyncio.run(_workflow().generate_step(ctx, ev))
+    return ask.call_args.kwargs["system"], ask.call_args.args[1]
 
 
-def test_generation_sends_non_empty_system_message():
-    wf = _workflow_with_stub_llm()
-    ctx = MagicMock()
-    ctx.store.get = AsyncMock(return_value="שאלה")
-    ev = RetrievalResultEvent(
-        result=RetrievalResult(chunks=["c"], source_table="treatment_goals", count=1),
-        params=QueryParams(_PID, "goals_progress"))
-    asyncio.run(wf.generate_step(ctx, ev))
-    system, user = wf._llm.achat.call_args.args[0]
-    assert system.role == "system" and system.content == prompts.QA_SYSTEM_BASE
-    assert user.role == "user" and user.content and not user.content.startswith(prompts.QA_SYSTEM_BASE)
+def _prompt_sent(ask, params, chunks, source_table):
+    return "\n".join(_messages_sent(ask, params, chunks, source_table))
+
+
+def test_generation_sends_non_empty_system_message(ask):
+    system, user = _messages_sent(ask, QueryParams(_PID, "goals_progress"), ["c"], "treatment_goals")
+    assert system == prompts.QA_SYSTEM_RECORDS
+    assert user and not user.startswith(prompts.QA_SYSTEM_RECORDS)
 
 
 # ---------------------------------------------------------------------------
@@ -146,19 +145,19 @@ def test_age_strategy_reads_metadata_and_returns_text(db_path):
     assert answer == "הילד בן 4 שנים ו-5 חודשים (תאריך לידה: 20/06/2022)"
 
 
-def test_age_question_never_calls_the_llm(db_path, monkeypatch):
+def test_age_question_never_calls_the_llm(db_path, monkeypatch, ask):
     db.upsert_patient_metadata(db_path, _PID, "date_of_birth", "2022-06-20")
     monkeypatch.setattr(qa, "extract_query_params",
                         lambda question, patient_id, config: QueryParams(patient_id, "get_age"))
-    wf = _workflow_with_stub_llm()
+    wf = _workflow()
     wf._db_path = db_path
 
-    async def ask():
+    async def run():
         return await wf.run(question="מה גיל הילד?", patient_id=_PID)
 
-    answer = asyncio.run(ask())
+    answer = asyncio.run(run())
     assert answer.startswith("הילד בן 4 שנים")
-    wf._llm.achat.assert_not_called()
+    ask.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -211,15 +210,15 @@ def test_goals_date_range_keeps_only_periods_with_sessions(db_path):
     assert "[טיפול מתאריך 1 במרץ 2026]\nמפגש 2026-03-01" not in result.chunks
 
 
-def test_goals_answer_uses_goals_prompt():
-    prompt = _prompt_sent(QueryParams(_PID, "goals_progress"), ["=== תקופה 1 ==="],
+def test_goals_answer_uses_goals_prompt(ask):
+    prompt = _prompt_sent(ask, QueryParams(_PID, "goals_progress"), ["=== תקופה 1 ==="],
                           "treatment_goals")
     assert "יעד | עדויות מהמפגשים | מצב" in prompt
     assert "אין תיעוד" in prompt and "=== תקופה 1 ===" in prompt
 
 
-def test_progress_trend_prompt_relates_to_goals():
-    prompt = _prompt_sent(QueryParams(_PID, "compare_progress"), ["chunk"], "treatment_sessions")
+def test_progress_trend_prompt_relates_to_goals(ask):
+    prompt = _prompt_sent(ask, QueryParams(_PID, "compare_progress"), ["chunk"], "treatment_sessions")
     assert "relate the progress to those goals" in prompt
     assert "no treatment goals were found" in prompt
 
@@ -286,8 +285,8 @@ def test_compare_documents_first_uses_earliest_of_each(db_path):
     assert "אבחון ישן" in result.chunks[1] and "סיכום ישן" in result.chunks[3]
 
 
-def test_compare_documents_answer_uses_compare_prompt():
-    prompt = _prompt_sent(QueryParams(_PID, "compare_documents"), ["=== מסמך 1 ==="],
+def test_compare_documents_answer_uses_compare_prompt(ask):
+    prompt = _prompt_sent(ask, QueryParams(_PID, "compare_documents"), ["=== מסמך 1 ==="],
                           "compare_documents")
     assert "תחום | אבחון (<date>) | סיכום טיפול (<date>) | שינוי" in prompt
 

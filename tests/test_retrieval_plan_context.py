@@ -83,3 +83,18 @@ def test_no_sessions_still_means_no_results(db_path):                  # 5-ו (1
     _seed(db_path, with_session=False)
     assert retrieval._fetch_treatment_sessions(
         db_path, QueryParams(_PID, "summarize")) == NO_RESULTS_MESSAGE
+
+
+def test_compare_puts_goals_on_the_side_they_were_set(db_path):
+    _seed(db_path)
+    for d in ("2026-03-02", "2026-03-10", "2026-03-12"):
+        insert_treatment_goals(db_path, TreatmentGoalsChunk(
+            patient_id=_PID, session_date=d, goals_text_deidentified=f"יעד {d}",
+            source_file_path="/plan.docx",
+        ))
+    chunks = retrieval._fetch_compare(
+        db_path, QueryParams(_PID, "compare_progress", date_from="2026-03-10")).chunks
+    assert [c.split("\n")[1] for c in chunks["before"]] == [
+        "שיפור השיח", "יעד 2026-03-02", "מפגש 2026-03-05"]
+    assert [c.split("\n")[1] for c in chunks["after"]] == [
+        "יעד 2026-03-10", "יעד 2026-03-12", "מפגש 2026-03-20"]

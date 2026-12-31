@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![LlamaIndex](https://img.shields.io/badge/LlamaIndex-RAG-0088CC)
-![Claude](https://img.shields.io/badge/LLM-Claude%20Haiku%204.5-D97757?logo=anthropic&logoColor=white)
+![Claude](https://img.shields.io/badge/LLM-Claude%20Sonnet%205.6-D97757?logo=anthropic&logoColor=white)
 ![Cohere](https://img.shields.io/badge/Embeddings-Cohere-39594D)
 ![Pinecone](https://img.shields.io/badge/Vector%20DB-Pinecone-000000?logo=pinecone&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
@@ -16,7 +16,7 @@ A speech-language clinic I work with was managing patient records as a folder of
 
 ## Purpose
 
-Patient data is stored as `.docx` files organized in a folder per patient. The system ingests those files, de-identifies them, stores structured metadata in a local SQLite database, and indexes treatment-plan content in Pinecone for semantic search. Queries are answered by Claude Haiku 4.5, strictly from retrieved context.
+Patient data is stored as `.docx` files organized in a folder per patient. The system ingests those files, de-identifies them, stores structured metadata in a local SQLite database, and indexes treatment-plan content in Pinecone for semantic search. Queries are answered by Claude Sonnet 5.6, strictly from retrieved context.
 
 Supported document types: diagnosis reports, clinic visit summaries, treatment plans.
 
@@ -167,5 +167,5 @@ Screens: questions and answers, loading files, and the patient's files.
 - Python 3.11+
 - [uv](https://github.com/astral-sh/uv) package manager
 - Cohere API key (embeddings)
-- Anthropic API key (Claude Haiku)
+- Anthropic API key (Claude Sonnet and Haiku)
 - Pinecone API key (vector store)
