@@ -2,8 +2,9 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.generation.llm import Reply
 from app.generation.qa import QueryWorkflow, RetrievalResultEvent
 from app.generation.records import frame_records
 from app.prompts import qa as prompts
@@ -43,16 +44,14 @@ def _messages_sent(chunks, source_table, intent):
         anthropic_api_key="test-key",
     )
     wf = QueryWorkflow(config, db_path="", pinecone_index=None, reid_map_path="")
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
-        message=SimpleNamespace(content="[[ANSWER]]\nתשובה"), raw={"stop_reason": "end_turn"}))
+    ask = AsyncMock(return_value=Reply("[[ANSWER]]\nתשובה", "end_turn"))
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
-    asyncio.run(wf.generate_step(ctx, RetrievalResultEvent(
-        result=RetrievalResult(chunks=chunks, source_table=source_table, count=2),
-        params=QueryParams("P", intent, date_from="2026-07-01"))))
-    system, user = wf._llm.achat.call_args.args[0]
-    return system.content, user.content
+    with patch("app.generation.qa.ask_claude", ask):
+        asyncio.run(wf.generate_step(ctx, RetrievalResultEvent(
+            result=RetrievalResult(chunks=chunks, source_table=source_table, count=2),
+            params=QueryParams("P", intent, date_from="2026-07-01"))))
+    return ask.call_args.kwargs["system"], ask.call_args.args[1]
 
 
 def test_comparison_marks_each_session_with_its_side():

@@ -6,10 +6,11 @@ The LLM is replaced by a stub, so these tests make no network calls.
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.generation.llm import Reply
 from app.generation.qa import QueryWorkflow, RetrievalResultEvent
 from app.prompts.qa import ANSWER_TRUNCATED_WARNING
 from app.storage.models import QueryParams, RetrievalResult
@@ -28,20 +29,15 @@ def _workflow() -> QueryWorkflow:
 
 
 def _run_generate(wf: QueryWorkflow, stop_reason: str) -> str:
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
-        message=SimpleNamespace(content="[[ANSWER]]\n**שפה**\n\n- תשובה"), raw={"stop_reason": stop_reason}))
+    reply = Reply("[[ANSWER]]\n**שפה**\n\n- תשובה", stop_reason)
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
         result=RetrievalResult(chunks=["chunk"], source_table="treatment_sessions", count=1),
         params=QueryParams(patient_id="p", intent="summarize"),
     )
-    return asyncio.run(wf.generate_step(ctx, ev)).answer
-
-
-def test_llm_uses_configured_max_tokens():
-    assert _workflow()._llm.max_tokens == 10000
+    with patch("app.generation.qa.ask_claude", AsyncMock(return_value=reply)):
+        return asyncio.run(wf.generate_step(ctx, ev)).answer
 
 
 def test_truncated_answer_gets_visible_warning():

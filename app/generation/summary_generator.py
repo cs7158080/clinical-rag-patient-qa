@@ -20,7 +20,7 @@ from app.prompts.generation import (
 from app.prompts.qa import NO_SESSION_MESSAGE, ERROR_MESSAGE
 from app.ingestion.adapter_a import PARENT_DOMAINS
 from app.generation.docx_builder import build_summary_docx
-from app.generation.llm import make_generation_llm
+from app.generation.llm import ask_claude
 from app.config import AppConfig
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,6 @@ class GenerateSummaryWorkflow(Workflow):
         self._config = config
         self._db_path = db_path
         self._reid_map_path = reid_map_path
-        self._llm = make_generation_llm(config)
 
     @step
     async def fetch_sources_step(
@@ -170,8 +169,7 @@ class GenerateSummaryWorkflow(Workflow):
                 "Generating summary for patient=%s range=%s to %s",
                 ev.patient_id, ev.date_from, ev.date_to,
             )
-            response = await self._llm.acomplete(prompt)
-            raw = (response.text or '').strip()
+            raw = (await ask_claude(self._config, prompt)).text
         except Exception as e:
             logger.error("Summary generation error: %s", e)
             return StopEvent(result=ERROR_MESSAGE)

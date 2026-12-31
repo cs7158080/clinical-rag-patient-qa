@@ -4,10 +4,11 @@ test_blocked_reply.py — replies replaced by a network filter are shown as such
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.generation.llm import Reply
 from app.generation.qa import QueryStartEvent, QueryWorkflow, RetrievalResultEvent
 from app.prompts import qa as prompts
 from app.query import extractor
@@ -38,15 +39,14 @@ def _stub_extraction(monkeypatch, *replies):
 
 def _generate(answer):
     wf = QueryWorkflow(_config(), db_path="", pinecone_index=None, reid_map_path="")
-    wf._llm = MagicMock()
-    wf._llm.achat = AsyncMock(return_value=SimpleNamespace(
-        message=SimpleNamespace(content=answer), raw={"stop_reason": "end_turn"}))
+    ask = AsyncMock(return_value=Reply(answer, "end_turn"))
     ctx = MagicMock()
     ctx.store.get = AsyncMock(return_value="שאלה")
     ev = RetrievalResultEvent(
         result=RetrievalResult(chunks=["c"], source_table="treatment_sessions", count=1),
         params=QueryParams(patient_id="p", intent="summarize"))
-    return wf, asyncio.run(wf.generate_step(ctx, ev)).answer
+    with patch("app.generation.qa.ask_claude", ask):
+        return ask, asyncio.run(wf.generate_step(ctx, ev)).answer
 
 
 # ---------------------------------------------------------------------------
@@ -99,11 +99,11 @@ def test_workflow_shows_blocked_message_when_extraction_is_blocked(monkeypatch):
 # Generation
 
 def test_generation_user_message_has_lead_in_and_reminder():
-    wf, _ = _generate("[[ANSWER]]\nתשובה")
-    system, user = wf._llm.achat.call_args.args[0]
-    assert system.content == prompts.QA_SYSTEM_RECORDS and "[[ANSWER]]" in system.content
-    assert user.content.startswith(prompts.QA_USER_LEAD_IN)
-    assert user.content.endswith(prompts.QA_USER_REMINDER)
+    ask, _ = _generate("[[ANSWER]]\nתשובה")
+    system, user = ask.call_args.kwargs["system"], ask.call_args.args[1]
+    assert system == prompts.QA_SYSTEM_RECORDS and "[[ANSWER]]" in system
+    assert user.startswith(prompts.QA_USER_LEAD_IN)
+    assert user.endswith(prompts.QA_USER_REMINDER)
 
 
 def test_generation_strips_marker():

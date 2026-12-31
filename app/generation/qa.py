@@ -1,11 +1,10 @@
 # LlamaIndex Query Workflow.
 from llama_index.core.workflow import Workflow, StartEvent, StopEvent, step, Context, Event
-from llama_index.core.llms import ChatMessage
 from typing import Union
 import asyncio
 import logging
 
-from app.generation.llm import make_generation_llm
+from app.generation.llm import ask_claude
 from app.generation.records import frame_records
 from app.query.extractor import ExtractionBlocked, extract_query_params
 from app.query.router import route
@@ -60,7 +59,6 @@ class QueryWorkflow(Workflow):
         self._db_path = db_path
         self._pinecone_index = pinecone_index
         self._reid_map_path = reid_map_path
-        self._llm = make_generation_llm(config)
 
     @step
     async def extract_step(self, ctx: Context, ev: QueryStartEvent) -> Union[QueryParamsEvent, StopEvent]:
@@ -145,14 +143,11 @@ class QueryWorkflow(Workflow):
                 )
 
             logger.info(f"Calling LLM for intent={params.intent}")
-            # acomplete sends system="" which the API now rejects; send the base as the system message.
             user_content = "\n\n".join(
                 [QA_USER_LEAD_IN, prompt.removeprefix(QA_SYSTEM_BASE).strip(), QA_USER_REMINDER])
-            response = await self._llm.achat([
-                ChatMessage(role="system", content=QA_SYSTEM_RECORDS if framed else QA_SYSTEM_BASE),
-                ChatMessage(role="user", content=user_content),
-            ])
-            raw_answer = (response.message.content or "").strip()
+            reply = await ask_claude(
+                self._config, user_content, system=QA_SYSTEM_RECORDS if framed else QA_SYSTEM_BASE)
+            raw_answer = reply.text
             if not raw_answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
             # Only a leading marker counts: a filter reply quoting our reminder also contains it.
@@ -162,7 +157,7 @@ class QueryWorkflow(Workflow):
             answer = raw_answer.removeprefix(ANSWER_MARKER).strip()
             if not answer:
                 return TokenizedAnswerEvent(answer=ERROR_MESSAGE)
-            if (response.raw or {}).get("stop_reason") == "max_tokens":
+            if reply.stop_reason == "max_tokens":
                 logger.warning("Answer truncated at max_tokens for intent=%s", params.intent)
                 answer += "\n\n" + ANSWER_TRUNCATED_WARNING
             logger.info(f"Getting response:{answer}")
