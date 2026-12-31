@@ -64,6 +64,7 @@ def test_never_replace_list_derived_from_code_constants():
     ("תנועות סגול וצירה", "סגול"),
     ("כתב לא.א.ג", "לא"),                        # N3
     ("עובד יפה מאוד", "יפה"),
+    ("יש שקד שישי מוגדל", "שקד שישי"),
     ("לתת גריה וגרייה על השפתיים", "וגרייה"),
     ('הרחבת אוצ״מ בבית', "אוצ״מ"),
     ("בדיקת א.א.ג. עדכנית", "א.א.ג."),
@@ -83,7 +84,7 @@ def test_full_name_with_a_listed_word_is_kept():
 
 @pytest.mark.parametrize("value, expected", [
     ("יפה", True), ("וגריה", True), ('אוצ"מ', True), ("א.א.ג.", True),
-    ("רבקי יפה", False), ("צליל", True), ("דבדבן", False), ("שרי", False), ("123456789", False),
+    ("רבקי יפה", False), ("שקד שישי", True), ("שקד", False), ("צליל", True), ("דבדבן", False), ("שרי", False), ("123456789", False),
 ])
 def test_is_never_replaced(value, expected):
     assert is_never_replaced(value) is expected
